@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 TWELVEDATA_API_KEY = os.getenv("TWELVEDATA_API_KEY", "").strip()
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 
@@ -453,6 +453,21 @@ def main() -> None:
 
     if not args.once:
         _start_health_server()
+
+    # Enviar notificación de inicio / reinicio
+    all_names = SYMBOLS + list(YF_SYMBOLS.keys())
+    startup_msg = (
+        "🚀 <b>TRIDENT 415 — Monitor Iniciado con Éxito</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📡 <b>Estado:</b> En línea y activo\n"
+        f"📊 <b>Pares monitoreados ({len(all_names)}):</b> {', '.join(all_names)}\n"
+        f"⏰ <b>Horario operativo:</b> 06:00 - 16:00 (GMT-6)\n"
+        f"💰 <b>Balance Base:</b> ${ACCOUNT_BALANCE:,.2f} USD (Riesgo: {RISK_PCT*100:.1f}%)\n"
+        f"🎯 <b>Estrategia:</b> 4H Zonas -> 15M Rechazo -> 5M Gatillo (RR 1:2.0)\n"
+        "━━━━━━━━━━━━━━━━━━━━━\n"
+        "<i>Te notificaré de inmediato al detectar una entrada válida.</i>"
+    )
+    send_alert(startup_msg)
 
     state: dict = {}
     while True:

@@ -1,0 +1,31 @@
+# 🔱 TRIDENT 415 - Multi-Timeframe Trading System
+
+Estrategia cuantitativa y monitor en tiempo real basado en la sincronía de 3 temporalidades:
+- **Macro (4H):** Identificación de zonas vivas de Soporte/Resistencia dinámicas e invalidación de zonas rotas + Filtro de tendencia con **EMA 50**.
+- **Intermedio (15M):** Trampa de mechas institucionales (ratio mecha/cuerpo $\ge 2.5$).
+- **Micro (5M):** Confirmación de quiebre de estructura e ingreso con **Buy/Sell Limit al 40% de retroceso** con Stop Loss en buffer ATR 0.8 y objetivo **RR 1:2.0**.
+
+---
+
+## 🏆 Métricas Cuantitativas Validadas (3 Años de Datos Reales 2023–2026)
+
+Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
+
+| Métrica | Portafolio Top 5 |
+| :--- | :--- |
+| **Activos Líderes** | `XAU/USD`, `USD/CHF`, `USD/JPY`, `AUD/USD`, `USD/CAD` |
+| **Win Rate Global** | **57.9%** (con ratio 1:2.0) |
+| **Profit Factor** | **2.75** |
+| **Max Drawdown** | **4.99%** (en 3 años continuos) |
+| **Rendimiento Acumulado** | **+161.69%** ($1,000 → $2,616.88 arriesgando 1% por trade) |
+| **Horario de Operación** | Sesión Activa **6:00 AM a 4:00 PM GMT-6** (Lunes a Viernes) |
+
+---
+
+## 📁 Componentes del Sistema
+
+1. **`monitor_mtf.py`:** Monitor continuo en vivo para Render (Web Service gratuito con keep-alive). Monitorea los 5 activos, calcula automáticamente el tamaño de posición (lotes/microlotes) y envía gráficos a Telegram.
+2. **`download_dukascopy.py`:** Descargador gratuito de datos históricos de Dukascopy en formato CSV (sin límites ni API key).
+3. **`backtest.py`:** Motor de simulación histórica de la estrategia TRIDENT 415 con curva de capital y métricas de rendimiento.
+4. **`xauusd_mtf_sr.pine`:** Indicador completo para TradingView en Pine Script v5 con alertas JSON webhook.
+5. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.

@@ -78,7 +78,7 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
     capital = initial_capital
     active_trade = None
     last_trade_time = None
-    cooldown_bars = 15  # 15 minutos entre trades
+    cooldown_bars = 20  # 20 minutos de cooldown tras cerrar un trade
 
     for i in range(50, len(merged)):
         row = merged.iloc[i]
@@ -162,19 +162,19 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
             prev_row = merged.iloc[i - 1]
 
             # SEÑAL COMPRA
-            if is_bull_macro:
+            if is_bull_macro and (ema21_1m > ema50_1m):
                 # Retroceso en zona de valor (cerca o entre EMA 21 y EMA 50)
-                in_value_zone = (l <= max(ema21_1m, ema50_1m)) and (c >= min(ema21_1m, ema50_1m) * 0.998)
-                rsi_ok = 35 <= rsi <= 55
-                rejection = lower_wick >= 1.2 * body and c > o
-                engulfing = c > o and c > prev_row["high"] and prev_row["close"] < prev_row["open"]
+                in_value_zone = (l <= ema21_1m) and (c >= ema50_1m * 0.999)
+                rsi_ok = 38 <= rsi <= 55
+                rejection = (lower_wick >= 1.5 * body) and (c > o)
+                engulfing = (c > o) and (c > prev_row["high"]) and (prev_row["close"] < prev_row["open"])
 
                 if in_value_zone and rsi_ok and (rejection or engulfing):
                     entry = c
                     recent_lows = merged["low"].iloc[i-5:i+1].min()
                     sl = recent_lows - (0.5 * atr)
                     risk_dist = entry - sl
-                    if risk_dist > (0.4 * atr):  # Evitar SL microscópico por spread
+                    if risk_dist > (0.5 * atr):  # Evitar SL microscópico por spread
                         tp = entry + (risk_dist * rr)
                         risk_cash = capital * risk_pct
                         active_trade = {
@@ -190,18 +190,18 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
                         continue
 
             # SEÑAL VENTA
-            elif is_bear_macro:
-                in_value_zone = (h >= min(ema21_1m, ema50_1m)) and (c <= max(ema21_1m, ema50_1m) * 1.002)
-                rsi_ok = 45 <= rsi <= 65
-                rejection = upper_wick >= 1.2 * body and c < o
-                engulfing = c < o and c < prev_row["low"] and prev_row["close"] > prev_row["open"]
+            elif is_bear_macro and (ema21_1m < ema50_1m):
+                in_value_zone = (h >= ema21_1m) and (c <= ema50_1m * 1.001)
+                rsi_ok = 45 <= rsi <= 62
+                rejection = (upper_wick >= 1.5 * body) and (c < o)
+                engulfing = (c < o) and (c < prev_row["low"]) and (prev_row["close"] > prev_row["open"])
 
                 if in_value_zone and rsi_ok and (rejection or engulfing):
                     entry = c
                     recent_highs = merged["high"].iloc[i-5:i+1].max()
                     sl = recent_highs + (0.5 * atr)
                     risk_dist = sl - entry
-                    if risk_dist > (0.4 * atr):
+                    if risk_dist > (0.5 * atr):
                         tp = entry - (risk_dist * rr)
                         risk_cash = capital * risk_pct
                         active_trade = {

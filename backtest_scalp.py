@@ -1,11 +1,10 @@
 import argparse
 import os
-from datetime import datetime, time as dtime, timezone
+from datetime import datetime, time as dtime
 import pandas as pd
 import numpy as np
 
-# Constantes de sesión Londres y Nueva York (GMT-6)
-# Londres: 01:30 - 04:30 | Nueva York: 06:30 - 11:30
+# Sesiones de alta liquidez Londres y Nueva York (GMT-6)
 SESSIONS_GMT6 = [
     (dtime(1, 30), dtime(4, 30)),
     (dtime(6, 30), dtime(11, 30)),
@@ -21,36 +20,22 @@ def in_scalp_session(dt: datetime) -> bool:
 
 
 def calculate_indicators(df_1m: pd.DataFrame, df_15m: pd.DataFrame):
-    """Calcula EMAs para 15M (Macro Trend) y EMAs + RSI + ATR para 1M (Gatillo)."""
-    # 15M Indicators
+    """Calcula EMAs para 15M (Macro Trend) y ATR para 1M."""
     df_15m = df_15m.copy()
     df_15m["ema50_15m"] = df_15m["close"].ewm(span=50, adjust=False).mean()
     df_15m["ema200_15m"] = df_15m["close"].ewm(span=200, adjust=False).mean()
 
-    # 1M Indicators
     df_1m = df_1m.copy()
-    df_1m["ema21_1m"] = df_1m["close"].ewm(span=21, adjust=False).mean()
-    df_1m["ema50_1m"] = df_1m["close"].ewm(span=50, adjust=False).mean()
-
-    # ATR(14) en 1M
     high_low = df_1m["high"] - df_1m["low"]
     high_close = (df_1m["high"] - df_1m["close"].shift(1)).abs()
     low_close = (df_1m["low"] - df_1m["close"].shift(1)).abs()
     tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
     df_1m["atr_1m"] = tr.rolling(14).mean()
 
-    # RSI(14) en 1M
-    delta = df_1m["close"].diff()
-    gain = (delta.where(delta > 0, 0)).rolling(14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-    rs = gain / (loss + 1e-9)
-    df_1m["rsi_1m"] = 100 - (100 / (1 + rs))
-
     return df_1m, df_15m
 
 
 def resample_15m_from_1m(df_1m: pd.DataFrame) -> pd.DataFrame:
-    """Genera velas de 15M a partir de datos de 1M si no existen."""
     df = df_1m.set_index("datetime")
     df_15m = df.resample("15min").agg({
         "open": "first",
@@ -65,7 +50,6 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
     df_15m = resample_15m_from_1m(df_1m)
     df_1m, df_15m = calculate_indicators(df_1m, df_15m)
 
-    # Fusionar el sesgo de 15M en el dataframe de 1M (as-of merge backward)
     df_15m_trend = df_15m[["datetime", "close", "ema50_15m", "ema200_15m"]].rename(columns={"close": "close_15m"})
     merged = pd.merge_asof(
         df_1m.sort_values("datetime"),
@@ -78,15 +62,20 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
     capital = initial_capital
     active_trade = None
     last_trade_time = None
-    cooldown_bars = 20  # 20 minutos de cooldown tras cerrar un trade
+    cooldown_bars = 15
+
+    # Parámetros SMC
+    LOOKBACK_SWING = 15  # Ventana de 15 velas para identificar liquidez previa
+    MAX_CHOCH_WAIT = 6   # Esperar hasta 6 velas tras el sweep para confirmar CHoCH
+
+    pending_sweep = None  # Almacena estado de barrida reciente: {"type": "BULL", "sweep_idx": i, "sweep_price": low, "micro_high": high}
 
     for i in range(50, len(merged)):
         row = merged.iloc[i]
         dt = row["datetime"]
 
-        # 1. Gestionar trade activo si existe
+        # 1. Gestionar trade activo
         if active_trade:
-            # Comprobar si vela actual toca TP o SL
             if active_trade["type"] == "BUY":
                 if row["high"] >= active_trade["tp"]:
                     pnl_r = rr
@@ -126,15 +115,16 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
                     last_trade_time = i
                     continue
 
-        # 2. Si no hay trade activo, buscar señal de entrada
+        # 2. Si no hay trade activo, buscar Sweep + CHoCH
         if active_trade is None:
             if last_trade_time and (i - last_trade_time < cooldown_bars):
                 continue
 
             if use_session_filter and not in_scalp_session(dt):
+                pending_sweep = None
                 continue
 
-            # Tendencia Macro 15M (El Semáforo Inquebrantable)
+            # Tendencia Macro 15M
             c15 = row["close_15m"]
             ema50_15 = row["ema50_15m"]
             ema200_15 = row["ema200_15m"]
@@ -142,79 +132,93 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
             is_bull_macro = (c15 > ema200_15) and (ema50_15 > ema200_15)
             is_bear_macro = (c15 < ema200_15) and (ema50_15 < ema200_15)
 
-            # Datos 1M
             c = row["close"]
-            o = row["open"]
             h = row["high"]
             l = row["low"]
-            ema21_1m = row["ema21_1m"]
-            ema50_1m = row["ema50_1m"]
-            rsi = row["rsi_1m"]
             atr = row["atr_1m"]
 
             if np.isnan(atr) or atr <= 0:
                 continue
 
-            body = abs(c - o)
-            lower_wick = min(o, c) - l
-            upper_wick = h - max(o, c)
+            # Detectar Liquidity Sweep reciente
+            # Swing low / high de las últimas N velas excluyendo la actual
+            prev_window = merged.iloc[i - LOOKBACK_SWING: i]
+            recent_low = prev_window["low"].min()
+            recent_high = prev_window["high"].max()
 
-            prev_row = merged.iloc[i - 1]
+            # PASO 1: Identificar BARRIDA (Sweep)
+            if is_bull_macro and (l < recent_low):
+                # Barrió el mínimo pero la vela actual o anterior rechazó
+                micro_high = prev_window["high"].iloc[-3:].max()
+                pending_sweep = {
+                    "type": "BULL",
+                    "sweep_idx": i,
+                    "sweep_low": l,
+                    "target_high": micro_high
+                }
 
-            # SEÑAL COMPRA
-            if is_bull_macro and (ema21_1m > ema50_1m):
-                # Retroceso en zona de valor (cerca o entre EMA 21 y EMA 50)
-                in_value_zone = (l <= ema21_1m) and (c >= ema50_1m * 0.999)
-                rsi_ok = 38 <= rsi <= 55
-                rejection = (lower_wick >= 1.5 * body) and (c > o)
-                engulfing = (c > o) and (c > prev_row["high"]) and (prev_row["close"] < prev_row["open"])
+            elif is_bear_macro and (h > recent_high):
+                # Barrió el máximo pero rechazó
+                micro_low = prev_window["low"].iloc[-3:].min()
+                pending_sweep = {
+                    "type": "BEAR",
+                    "sweep_idx": i,
+                    "sweep_high": h,
+                    "target_low": micro_low
+                }
 
-                if in_value_zone and rsi_ok and (rejection or engulfing):
-                    entry = c
-                    recent_lows = merged["low"].iloc[i-5:i+1].min()
-                    sl = recent_lows - (0.5 * atr)
-                    risk_dist = entry - sl
-                    if risk_dist > (0.5 * atr):  # Evitar SL microscópico por spread
-                        tp = entry + (risk_dist * rr)
-                        risk_cash = capital * risk_pct
-                        active_trade = {
-                            "type": "BUY",
-                            "symbol": symbol,
-                            "entry_time": dt,
-                            "entry": entry,
-                            "sl": sl,
-                            "tp": tp,
-                            "risk_dist": risk_dist,
-                            "risk_cash": risk_cash,
-                        }
-                        continue
+            # PASO 2: Confirmar CHoCH (Quiebre de Estructura)
+            if pending_sweep:
+                bars_since = i - pending_sweep["sweep_idx"]
+                if bars_since > MAX_CHOCH_WAIT:
+                    pending_sweep = None  # Caducó la oportunidad
+                elif bars_since >= 1:
+                    # Actualizar mínimo/máximo extremo si la barrida continuó
+                    if pending_sweep["type"] == "BULL":
+                        pending_sweep["sweep_low"] = min(pending_sweep["sweep_low"], l)
+                        # ¿Rompió con fuerza el micro-máximo (CHoCH)?
+                        if c > pending_sweep["target_high"]:
+                            entry = c
+                            sl = pending_sweep["sweep_low"] - (0.3 * atr)
+                            risk_dist = entry - sl
+                            if risk_dist > (0.4 * atr):
+                                tp = entry + (risk_dist * rr)
+                                risk_cash = capital * risk_pct
+                                active_trade = {
+                                    "type": "BUY",
+                                    "symbol": symbol,
+                                    "entry_time": dt,
+                                    "entry": entry,
+                                    "sl": sl,
+                                    "tp": tp,
+                                    "risk_dist": risk_dist,
+                                    "risk_cash": risk_cash,
+                                }
+                                pending_sweep = None
+                                continue
 
-            # SEÑAL VENTA
-            elif is_bear_macro and (ema21_1m < ema50_1m):
-                in_value_zone = (h >= ema21_1m) and (c <= ema50_1m * 1.001)
-                rsi_ok = 45 <= rsi <= 62
-                rejection = (upper_wick >= 1.5 * body) and (c < o)
-                engulfing = (c < o) and (c < prev_row["low"]) and (prev_row["close"] > prev_row["open"])
-
-                if in_value_zone and rsi_ok and (rejection or engulfing):
-                    entry = c
-                    recent_highs = merged["high"].iloc[i-5:i+1].max()
-                    sl = recent_highs + (0.5 * atr)
-                    risk_dist = sl - entry
-                    if risk_dist > (0.5 * atr):
-                        tp = entry - (risk_dist * rr)
-                        risk_cash = capital * risk_pct
-                        active_trade = {
-                            "type": "SELL",
-                            "symbol": symbol,
-                            "entry_time": dt,
-                            "entry": entry,
-                            "sl": sl,
-                            "tp": tp,
-                            "risk_dist": risk_dist,
-                            "risk_cash": risk_cash,
-                        }
-                        continue
+                    elif pending_sweep["type"] == "BEAR":
+                        pending_sweep["sweep_high"] = max(pending_sweep["sweep_high"], h)
+                        # ¿Rompió con fuerza el micro-mínimo (CHoCH)?
+                        if c < pending_sweep["target_low"]:
+                            entry = c
+                            sl = pending_sweep["sweep_high"] + (0.3 * atr)
+                            risk_dist = sl - entry
+                            if risk_dist > (0.4 * atr):
+                                tp = entry - (risk_dist * rr)
+                                risk_cash = capital * risk_pct
+                                active_trade = {
+                                    "type": "SELL",
+                                    "symbol": symbol,
+                                    "entry_time": dt,
+                                    "entry": entry,
+                                    "sl": sl,
+                                    "tp": tp,
+                                    "risk_dist": risk_dist,
+                                    "risk_cash": risk_cash,
+                                }
+                                pending_sweep = None
+                                continue
 
     df_trades = pd.DataFrame(trades)
     return df_trades, capital
@@ -238,7 +242,7 @@ def print_report(df_trades: pd.DataFrame, initial_capital: float, final_capital:
     ret_pct = ((final_capital - initial_capital) / initial_capital) * 100
 
     print("\n" + "="*50)
-    print("      REPORTE BACKTEST SCALP-SURFER (15M -> 1M)")
+    print("      REPORTE SCALP-SURFER SMC (SWEEP + CHoCH)")
     print("="*50)
     print(f"Total Operaciones : {total}")
     print(f"Ganadas           : {wins} | Perdidas: {losses}")
@@ -251,7 +255,7 @@ def print_report(df_trades: pd.DataFrame, initial_capital: float, final_capital:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Backtest Scalp-Surfer 15M -> 1M")
+    parser = argparse.ArgumentParser(description="Backtest Scalp-Surfer SMC (15M -> 1M)")
     parser.add_argument("--csv", type=str, help="Ruta al archivo CSV de 1M (datetime, open, high, low, close)")
     parser.add_argument("--symbol", type=str, default="XAU/USD")
     parser.add_argument("--capital", type=float, default=1000.0)

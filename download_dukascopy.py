@@ -10,6 +10,7 @@ INTERVAL_MAP = {
     "4h": (4, TimeUnit.HOUR),
     "15min": (15, TimeUnit.MINUTE),
     "5min": (5, TimeUnit.MINUTE),
+    "1min": (1, TimeUnit.MINUTE),
 }
 
 
@@ -40,14 +41,15 @@ def download_dukascopy(symbol: str, interval_name: str, years: float) -> pd.Data
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Descargar datos históricos gratuitos desde Dukascopy")
-    parser.add_argument("--years", type=float, default=2.0, help="Años de historia a descargar (ej. 2, 3, 5)")
-    parser.add_argument("--symbols", nargs="+", default=["XAU/USD", "EUR/USD"], help="Lista de pares")
+    parser.add_argument("--years", type=float, default=1.0, help="Años de historia a descargar (ej. 1, 2, 3)")
+    parser.add_argument("--symbols", nargs="+", default=["XAU/USD"], help="Lista de pares")
+    parser.add_argument("--intervals", nargs="+", default=["1min"], help="Intervalos a descargar (1min, 5min, 15min, 4h)")
     args = parser.parse_args()
 
     os.makedirs("data", exist_ok=True)
     for sym in args.symbols:
         sym_safe = sym.replace("/", "_")
-        for interval in ["4h", "15min", "5min"]:
+        for interval in args.intervals:
             print(f"Descargando {sym} ({interval}) - {args.years} año(s) desde Dukascopy...")
             df = download_dukascopy(sym, interval, args.years)
             if not df.empty:

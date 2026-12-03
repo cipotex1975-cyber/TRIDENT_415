@@ -1,6 +1,9 @@
 import argparse
 import os
 from datetime import datetime, time as dtime
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
 
@@ -224,10 +227,12 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
     return df_trades, capital
 
 
-def print_report(df_trades: pd.DataFrame, initial_capital: float, final_capital: float):
+def print_report(df_trades: pd.DataFrame, initial_capital: float, final_capital: float, symbol: str, risk_pct: float, rr: float):
     if df_trades.empty:
         print("No se generaron operaciones en el periodo analizado.")
         return
+
+    os.makedirs("results", exist_ok=True)
 
     total = len(df_trades)
     wins = len(df_trades[df_trades["result"] == "WIN"])
@@ -241,17 +246,71 @@ def print_report(df_trades: pd.DataFrame, initial_capital: float, final_capital:
 
     ret_pct = ((final_capital - initial_capital) / initial_capital) * 100
 
-    print("\n" + "="*50)
-    print("      REPORTE SCALP-SURFER SMC (SWEEP + CHoCH)")
-    print("="*50)
-    print(f"Total Operaciones : {total}")
-    print(f"Ganadas           : {wins} | Perdidas: {losses}")
-    print(f"Win Rate          : {win_rate:.1f}%")
-    print(f"Profit Factor     : {profit_factor:.2f}")
-    print(f"Resultado Neto (R): {net_r:+.1f}R")
-    print(f"Capital Inicial   : ${initial_capital:,.2f}")
-    print(f"Capital Final     : ${final_capital:,.2f} ({ret_pct:+.2f}%)")
-    print("="*50 + "\n")
+    # Calcular Max Drawdown y serie de equidad
+    equity = [initial_capital]
+    dates = [df_trades["entry_time"].iloc[0]]
+    peak = initial_capital
+    max_dd_pct = 0.0
+
+    for _, t in df_trades.iterrows():
+        cap = t["capital"]
+        equity.append(cap)
+        dates.append(t["exit_time"])
+        peak = max(peak, cap)
+        dd = (peak - cap) / peak * 100.0
+        max_dd_pct = max(max_dd_pct, dd)
+
+    # Gráfico de curva de capital
+    fig, ax = plt.subplots(figsize=(10, 5), dpi=140)
+    fig.patch.set_facecolor("#131722")
+    ax.set_facecolor("#131722")
+    ax.plot(dates, equity, color="#2962ff", linewidth=1.6, label="Capital (USD)")
+    ax.axhline(initial_capital, color="#787b86", linestyle="--", linewidth=1.0, label="Capital Inicial")
+    ax.set_title(
+        f"SCALP-SURFER SMC ({symbol}) - Curva de Capital\n"
+        f"WR: {win_rate:.1f}% | PF: {profit_factor:.2f} | Max DD: {max_dd_pct:.2f}% | Retorno: {ret_pct:+.1f}%",
+        color="white",
+        fontweight="bold",
+        fontsize=11
+    )
+    ax.tick_params(colors="#b2b5be", labelsize=8)
+    ax.grid(color="#2a2e39", linestyle=":", linewidth=0.7)
+    for spine in ax.spines.values():
+        spine.set_color("#363a45")
+    ax.legend(loc="upper left", facecolor="#1e222d", edgecolor="#363a45", labelcolor="white")
+    plt.tight_layout()
+
+    sym_clean = symbol.replace("/", "_")
+    chart_path = f"results/equity_curve_scalp_{sym_clean}.png"
+    fig.savefig(chart_path, facecolor=fig.get_facecolor())
+    plt.close(fig)
+
+    # Guardar trades a CSV
+    trades_path = f"results/trades_scalp_{sym_clean}.csv"
+    df_trades.to_csv(trades_path, index=False)
+
+    report_lines = [
+        "=" * 50,
+        f"      REPORTE SCALP-SURFER SMC ({symbol})",
+        "=" * 50,
+        f"Total Operaciones : {total}",
+        f"Ganadas           : {wins} | Perdidas: {losses}",
+        f"Win Rate          : {win_rate:.1f}%",
+        f"Profit Factor     : {profit_factor:.2f}",
+        f"Resultado Neto (R): {net_r:+.1f}R",
+        f"Max Drawdown      : {max_dd_pct:.2f}%",
+        f"Capital Inicial   : ${initial_capital:,.2f}",
+        f"Capital Final     : ${final_capital:,.2f} ({ret_pct:+.2f}%)",
+        "=" * 50,
+        f"Archivos guardados en results/: {os.path.basename(chart_path)}, {os.path.basename(trades_path)}",
+        "=" * 50,
+    ]
+    report_text = "\n".join(report_lines)
+    print("\n" + report_text + "\n")
+
+    report_file_path = f"results/reporte_scalp_{sym_clean}.txt"
+    with open(report_file_path, "w", encoding="utf-8") as f:
+        f.write(report_text)
 
 
 if __name__ == "__main__":
@@ -275,6 +334,6 @@ if __name__ == "__main__":
             rr=args.rr,
             use_session_filter=not args.no_session_filter
         )
-        print_report(df_trades, args.capital, final_cap)
+        print_report(df_trades, args.capital, final_cap, args.symbol, args.risk, args.rr)
     else:
         print("Script preparado. Ejecuta con --csv <ruta_al_archivo_1m.csv>")

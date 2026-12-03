@@ -28,8 +28,8 @@ SESSIONS_GMT6 = [
 
 # Configuración por defecto
 MAGIC_NUMBER = 415001
-LOOKBACK_SWING = 15
-MAX_CHOCH_WAIT = 6
+LOOKBACK_SWING = 30  # Ventana ampliada de 30 velas (30 min) para sweeps institucionales
+MAX_CHOCH_WAIT = 8   # Máximo de velas a esperar para confirmación CHoCH
 RR_RATIO = 1.5
 RISK_PCT = float(os.getenv("RISK_PCT", "0.01"))
 COOLDOWN_MINUTES = 15
@@ -206,12 +206,29 @@ def analyze_symbol(symbol: str, state: dict):
     is_bull_macro = (c15 > ema200_15) and (ema50_15 > ema200_15)
     is_bear_macro = (c15 < ema200_15) and (ema50_15 < ema200_15)
 
+    # 1.1 Filtro Avanzado Macro 1H (Protección contra desplomes/rallies agresivos)
+    df_1h = get_rates_df(symbol, mt5.TIMEFRAME_H1, 100)
+    if not df_1h.empty and len(df_1h) >= 50:
+        df_1h["ema20"] = df_1h["close"].ewm(span=20, adjust=False).mean()
+        df_1h["ema50"] = df_1h["close"].ewm(span=50, adjust=False).mean()
+        c1h = df_1h["close"].iloc[-1]
+        ema20_1h = df_1h["ema20"].iloc[-1]
+        ema50_1h = df_1h["ema50"].iloc[-1]
+
+        # Para Comprar: Prohibido si 1H se está desplomando por debajo de EMA20 y EMA50
+        if is_bull_macro and (c1h < ema20_1h and c1h < ema50_1h):
+            is_bull_macro = False
+
+        # Para Vender: Prohibido si 1H está en rally explosivo por encima de EMA20 y EMA50
+        if is_bear_macro and (c1h > ema20_1h and c1h > ema50_1h):
+            is_bear_macro = False
+
     if not is_bull_macro and not is_bear_macro:
-        return  # Mercado en rango en 15M, no operar
+        return  # Sin alineación macro de tendencia, no operar
 
     # 2. Obtener velas 1M para el gatillo
-    df_1m = get_rates_df(symbol, mt5.TIMEFRAME_M1, 60)
-    if df_1m.empty or len(df_1m) < 25:
+    df_1m = get_rates_df(symbol, mt5.TIMEFRAME_M1, 100)
+    if df_1m.empty or len(df_1m) < (LOOKBACK_SWING + 15):
         return
 
     # Usar la última vela cerrada (penúltima fila del dataframe)
@@ -245,7 +262,7 @@ def analyze_symbol(symbol: str, state: dict):
 
     # PASO 1: Detectar Barrida (Sweep)
     if is_bull_macro and (l < recent_low):
-        micro_high = prev_window["high"].iloc[-3:].max()
+        micro_high = prev_window["high"].iloc[-5:].max()
         sym_state["pending_sweep"] = {
             "type": "BULL",
             "time": candle_time,
@@ -257,7 +274,7 @@ def analyze_symbol(symbol: str, state: dict):
         return
 
     elif is_bear_macro and (h > recent_high):
-        micro_low = prev_window["low"].iloc[-3:].min()
+        micro_low = prev_window["low"].iloc[-5:].min()
         sym_state["pending_sweep"] = {
             "type": "BEAR",
             "time": candle_time,
@@ -341,7 +358,8 @@ def main():
     startup_msg = (
         "🤖 <b>Bot MT5 SCALP-SURFER SMC Iniciado</b>\n"
         f"Conectado a cuenta #{acc_login} | Balance: ${acc_bal:,.2f}\n"
-        f"Monitoreando: {', '.join(args.symbols)} en 1M/15M"
+        f"Monitoreando: {', '.join(args.symbols)} en 1M/15M/1H\n"
+        f"Filtro 1H: ACTIVO | Lookback Swing: {LOOKBACK_SWING}m | R:R 1:{RR_RATIO}"
     )
     send_telegram(startup_msg)
 

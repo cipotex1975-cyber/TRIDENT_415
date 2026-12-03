@@ -62,9 +62,10 @@ python bot_scalp_mt5.py --symbols XAUUSD EURUSD
     ```
 
 * **Flujo de Ejecución:**
-  1. Escanea cada 2 segundos las velas cerradas de 1M y la tendencia de 15M.
-  2. Detecta la **Barrida de Liquidez (Sweep)**.
-  3. Espera la vela de **Quiebre de Estructura (CHoCH)**.
-  4. Lee tu balance real de MT5 y calcula los lotes exactos para arriesgar el 1%.
-  5. Envía la orden directa a mercado con **Stop Loss** y **Take Profit (1:1.5)**.
-  6. Te envía el ticket de la orden por Telegram con los detalles de entrada, SL y TP.
+  1. Escanea cada 2 segundos las velas cerradas de 1M, el sesgo de 15M y el filtro macro de 1H.
+  2. **Filtro Anti-Colapso 1H:** Prohíbe compras si el precio en 1H cae por debajo de EMA 20 y EMA 50; prohíbe ventas si sube con fuerza por encima de ambas.
+  3. **Barrida de Liquidez (Sweep):** Monitorea quiebres falsos en ventana de 30 velas (30 min) en 1M.
+  4. **Quiebre de Estructura (CHoCH):** Espera confirmación en las siguientes 8 velas rompiendo el micro-pivote de las últimas 5 velas.
+  5. Lee tu balance real de MT5 y calcula los lotes exactos para arriesgar el 1% (o el valor de `RISK_PCT`).
+  6. Envía la orden directa a mercado con **Stop Loss** y **Take Profit (1:1.5)**.
+  7. Te envía el ticket de la orden por Telegram con los detalles de entrada, SL y TP.

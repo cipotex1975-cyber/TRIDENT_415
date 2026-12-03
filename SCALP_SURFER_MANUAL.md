@@ -1,63 +1,95 @@
-# 🏄 Estrategia SCALP-SURFER SMC (15M -> 1M)
-## Scalping Institucional: Liquidity Sweep + Quiebre de Estructura (CHoCH)
+# 🏄 Estrategia SCALP-SURFER SMC (1H -> 15M -> 1M)
+## Scalping Institucional: Filtro Macro 1H + Semáforo 15M + Liquidity Sweep & CHoCH en 1M
 
 ---
 
 ## 1. Filosofía Institucional
-En scalping de 1 minuto, las medias móviles suelen ser penetradas por los algoritmos para **cazar stops (Stop Hunts)** antes de iniciar el movimiento tendencial.
+En scalping de 1 minuto, las medias móviles suelen ser penetradas por los algoritmos para **cazar stops (Stop Hunts)** antes de iniciar el movimiento tendencial. Adicionalmente, operar en 15M sin mirar la estructura de 1H puede llevar a comprar en "cuchillos cayendo" durante desplomes intradiarios.
 
-En lugar de entrar de inmediato cuando el precio toca una media móvil:
-> **"Esperamos a que los algoritmos barran la liquidez de los traders minoristas, y entramos cuando el precio confirma el cambio de estructura a favor de la tendencia mayor."**
+Por tanto:
+> **"Validamos que la estructura macro 1H no esté colapsando, confirmamos la tendencia intermedia en 15M, esperamos a que los algoritmos barran la liquidez en 1M, y entramos cuando el precio confirma el cambio de estructura (CHoCH) a favor del flujo mayor."**
 
 ---
 
-## 2. Marco Multi-Temporal (MTF)
+## 2. Marco Multi-Temporal Triple (3TF)
 
 | Nivel | Temporalidad | Función | Regla Mecánica |
 | :--- | :---: | :--- | :--- |
-| **Macro / Sesgo** | **15M** | Dirección Obligatoria (Semáforo) | **EMA 200** + **EMA 50** |
-| **Micro / Ejecución** | **1M** | Barrida de Liquidez + CHoCH | **Sweep de Swing Low/High (15 velas) + Quiebre de Micro-Estructura** |
+| **Macro / Seguridad** | **1H** | Filtro Anti-Desplome / Anti-Rally | **EMA 20** + **EMA 50** en 1H |
+| **Intermedio / Sesgo**| **15M** | Dirección de Tendencia (Semáforo) | **EMA 200** + **EMA 50** en 15M |
+| **Micro / Gatillo** | **1M** | Barrida de Liquidez + CHoCH | **Sweep de Swing (30 velas) + Quiebre Micro (últimas 5 velas)** |
 
 ---
 
-## 3. Semáforo de Tendencia (15M)
-* **🟢 MODO COMPRAS (Bullish):** Precio 15M > EMA 200 y EMA 50 > EMA 200.
-* **🔴 MODO VENTAS (Bearish):** Precio 15M < EMA 200 y EMA 50 < EMA 200.
+## 3. Reglas de Filtrado Macro e Intermedio
+
+### A. Semáforo Intermedio (15M)
+* **🟢 MODO COMPRAS (Bullish):** $Close_{15M} > EMA200_{15M}$ y $EMA50_{15M} > EMA200_{15M}$.
+* **🔴 MODO VENTAS (Bearish):** $Close_{15M} < EMA200_{15M}$ y $EMA50_{15M} < EMA200_{15M}$.
+
+### B. Filtro de Protección Macro (1H)
+* **Protección de Compras (Anti-Crash):** Prohibido comprar si $Close_{1H} < EMA20_{1H}$ y $Close_{1H} < EMA50_{1H}$. El precio en 1H no debe estar en caída libre por debajo de ambas medias.
+* **Protección de Ventas (Anti-Breakout):** Prohibido vender si $Close_{1H} > EMA20_{1H}$ y $Close_{1H} > EMA50_{1H}$.
 
 ---
 
-## 4. Reglas de Entrada (1M)
+## 4. Reglas de Entrada al Mercado (1M)
 
 ### 🟢 Configuración de COMPRA (Long Sweep + CHoCH)
-1. **Filtro 15M:** Semáforo en **VERDE** (Tendencia alcista).
+1. **Filtros Macro & Intermedio:** 15M en Modo Compras y 1H alineado (precio no colapsado).
 2. **Paso 1: La Barrida (Liquidity Sweep):**
-   - El precio en 1M retrocede y **rompe por debajo del mínimo de las últimas 15 velas (Swing Low previo)**.
-   - Esa vela no logra sostenerse abajo y cierra rápidamente dejando mecha o recuperando el nivel (toma de liquidez institucional).
+   - El precio en 1M retrocede y **rompe por debajo del mínimo de las últimas 30 velas (30 min Swing Low)**.
+   - Esa vela no logra sostenerse abajo y recupera el nivel rápidamente (toma de liquidez institucional).
 3. **Paso 2: El Quiebre de Estructura (CHoCH):**
-   - Dentro de las siguientes 1 a 6 velas, el precio produce un impulso alcista que **cierra por encima del micro-máximo más reciente**.
+   - Dentro de las siguientes **1 a 8 velas**, el precio produce un impulso alcista que **cierra por encima del micro-máximo de las últimas 5 velas**.
 4. **Paso 3: Entrada:**
    - A mercado al cierre de la vela que confirma el CHoCH.
 5. **Gestión de Riesgo:**
-   - **Stop Loss (SL):** Justo por debajo del mínimo de la barrida (Sweep Low) + `0.3 * ATR(14)`.
-   - **Take Profit (TP):** Ratio fijo **1:1.5** o **1:2.0**.
+   - **Stop Loss (SL):** Mínimo de la barrida (Sweep Low) - `0.3 * ATR(14)`.
+   - **Take Profit (TP):** Ratio fijo **1:1.5** (o 1:2.0).
 
 ---
 
 ### 🔴 Configuración de VENTA (Short Sweep + CHoCH)
-1. **Filtro 15M:** Semáforo en **ROJO** (Tendencia bajista).
+1. **Filtros Macro & Intermedio:** 15M en Modo Ventas y 1H alineado (precio no en despegue parabólico).
 2. **Paso 1: La Barrida (Liquidity Sweep):**
-   - El precio en 1M realiza un rally y **rompe por encima del máximo de las últimas 15 velas (Swing High previo)**.
-   - La vela deja mecha superior o falla en consolidar arriba.
+   - El precio en 1M realiza un rally y **rompe por encima del máximo de las últimas 30 velas (30 min Swing High)**.
 3. **Paso 2: El Quiebre de Estructura (CHoCH):**
-   - En las siguientes 1 a 6 velas, una vela bajista fuerte **cierra por debajo del micro-mínimo más reciente**.
+   - En las siguientes **1 a 8 velas**, una vela bajista fuerte **cierra por debajo del micro-mínimo de las últimas 5 velas**.
 4. **Paso 3: Entrada:**
    - A mercado al cierre de la vela de quiebre.
 5. **Gestión de Riesgo:**
-   - **Stop Loss (SL):** Justo por encima del máximo de la barrida (Sweep High) + `0.3 * ATR(14)`.
-   - **Take Profit (TP):** Ratio fijo **1:1.5** o **1:2.0**.
+   - **Stop Loss (SL):** Máximo de la barrida (Sweep High) + `0.3 * ATR(14)`.
+   - **Take Profit (TP):** Ratio fijo **1:1.5**.
 
 ---
 
-## 5. Filtros de Calidad
-* **Horarios Operativos (GMT-6):** Londres (01:30 - 04:30) y Nueva York (06:30 - 11:30).
-* **Cooldown:** Mínimo 15 minutos tras cerrar una operación para evitar ciclos repetitivos en la misma zona.
+## 5. Filtros de Calidad y Horarios
+* **Horarios de Alta Liquidez (GMT-6 El Salvador):**
+  - **Londres:** 01:30 AM a 04:30 AM.
+  - **Nueva York:** 06:30 AM a 11:30 AM.
+* **Cooldown de Sobre-operativa:** Mínimo 15 minutos tras cerrar una operación en el mismo activo.
+
+---
+
+## 6. Resultados Cuantitativos Validados (Pruebas A/B)
+
+### 🥇 XAU/USD (Oro)
+| Métrica | Sin Filtro 1H | Con Filtro 1H | Diferencia |
+| :--- | :---: | :---: | :---: |
+| Operaciones | 639 | 627 | -12 trades tóxicos |
+| Win Rate | 40.5% | **41.5%** | **+1.0%** |
+| Profit Factor | 1.02 | **1.06** | Mayor consistencia |
+| **Resultado Neto (R)** | +8.5 R | **+23.0 R** | **+14.5 R (+170% de mejora)** |
+| **Max Drawdown** | 14.21% | **10.30%** | **-3.91% de riesgo** |
+| Rendimiento Capital | +3.10% | **+10.86%** | **Casi el triple de ganancia** |
+
+### 💶 EUR/USD (Euro)
+| Métrica | Sin Filtro 1H | Con Filtro 1H | Diferencia |
+| :--- | :---: | :---: | :---: |
+| Operaciones | 666 | 642 | -24 trades filtrados |
+| Win Rate | 39.6% (Perdedor) | **41.0% (Rentable)** | **+1.4%** |
+| Profit Factor | 0.99 | **1.04** | Expectativa positiva |
+| **Resultado Neto (R)** | **-6.0 R** | **+15.5 R** | **Giro a favor de +21.5 R** |
+| **Max Drawdown** | 20.20% | **15.89%** | **-4.31% de reducción** |
+| Rendimiento Capital | -4.15% | **+6.76%** | **Transformó pérdida en beneficio** |

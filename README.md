@@ -25,7 +25,11 @@ Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
 ## 📁 Componentes del Sistema
 
 1. **`monitor_mtf.py`:** Monitor continuo en vivo para Render (Web Service gratuito con keep-alive). Monitorea los 5 activos, calcula automáticamente el tamaño de posición (lotes/microlotes) y envía gráficos a Telegram.
-2. **`download_dukascopy.py`:** Descargador gratuito de datos históricos de Dukascopy en formato CSV (sin límites ni API key).
-3. **`backtest.py`:** Motor de simulación histórica de la estrategia TRIDENT 415 con curva de capital y métricas de rendimiento.
-4. **`xauusd_mtf_sr.pine`:** Indicador completo para TradingView en Pine Script v5 con alertas JSON webhook.
-5. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.
+2. **`bot_scalp_mt5.py`:** Bot de ejecución algorítmica ultra-rápida conectado a MetaTrader 5 (MT5). Ejecuta la estrategia institucional **SCALP-SURFER SMC** con sincronía 1H / 15M / 1M.
+3. **`backtest_scalp.py`:** Motor de simulación y backtesting multi-temporal (1H, 15M, 1M) para SCALP-SURFER SMC con generación automática de curvas de capital y test comparativo A/B (`--no-1h-filter`).
+4. **`download_dukascopy.py`:** Descargador gratuito de datos históricos de Dukascopy en formato CSV (sin límites ni API key, soporta 1min, 5min, 15min, 1h, 4h).
+5. **`backtest.py`:** Motor de simulación histórica de la estrategia TRIDENT 415 con curva de capital y métricas de rendimiento.
+6. **`xauusd_mtf_sr.pine`:** Indicador completo para TradingView en Pine Script v5 con alertas JSON webhook.
+7. **`SCALP_SURFER_MANUAL.md`:** Manual institucional de la estrategia SCALP-SURFER SMC (Filtro 1H, Semáforo 15M, Sweeps y CHoCH en 1M con métricas validadas).
+8. **`MT5_BOT_MANUAL.md`:** Guía de operación, instalación y ejecución del bot MT5 en Windows y VPS.
+9. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.

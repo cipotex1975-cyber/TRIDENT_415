@@ -336,9 +336,11 @@ def main():
     print(f"Ratio R:R        : 1:{RR_RATIO}")
     print("==================================================\n")
 
+    acc_login = acc.login if acc else 'Demo'
+    acc_bal = acc.balance if acc else 1000.0
     startup_msg = (
         "🤖 <b>Bot MT5 SCALP-SURFER SMC Iniciado</b>\n"
-        f"Conectado a cuenta #{acc.login if acc else 'Demo'} | Balance: ${acc.balance:,.2f if acc else 1000}\n"
+        f"Conectado a cuenta #{acc_login} | Balance: ${acc_bal:,.2f}\n"
         f"Monitoreando: {', '.join(args.symbols)} en 1M/15M"
     )
     send_telegram(startup_msg)

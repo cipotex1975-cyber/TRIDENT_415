@@ -22,12 +22,64 @@ def in_scalp_session(dt: datetime) -> bool:
     return False
 
 
-def calculate_indicators(df_1m: pd.DataFrame, df_15m: pd.DataFrame):
-    """Calcula EMAs para 15M (Macro Trend) y ATR para 1M."""
+def resample_tf_from_1m(df_1m: pd.DataFrame, rule: str) -> pd.DataFrame:
+    df = df_1m.set_index("datetime")
+    df_tf = df.resample(rule).agg({
+        "open": "first",
+        "high": "max",
+        "low": "min",
+        "close": "last"
+    }).dropna().reset_index()
+    return df_tf
+
+
+def find_pivots(df: pd.DataFrame, length: int = 5):
+    """Encuentra pivotes High/Low (Soportes y Resistencias dinámicos)."""
+    highs = df["high"].values
+    lows = df["low"].values
+    n = len(df)
+    pivot_highs = np.full(n, np.nan)
+    pivot_lows = np.full(n, np.nan)
+
+    for i in range(length, n - length):
+        is_high = True
+        is_low = True
+        for j in range(1, length + 1):
+            if highs[i] <= highs[i - j] or highs[i] <= highs[i + j]:
+                is_high = False
+            if lows[i] >= lows[i - j] or lows[i] >= lows[i + j]:
+                is_low = False
+        if is_high:
+            pivot_highs[i] = highs[i]
+        if is_low:
+            pivot_lows[i] = lows[i]
+
+    df_piv = df.copy()
+    df_piv["pivot_high"] = pivot_highs
+    df_piv["pivot_low"] = pivot_lows
+    return df_piv
+
+
+def calculate_indicators(df_1m: pd.DataFrame, df_15m: pd.DataFrame, df_1h: pd.DataFrame):
+    """Calcula EMAs y zonas para 1H y 15M, y ATR para 1M."""
+    # 1H Macro Trend + ATR
+    df_1h = df_1h.copy()
+    df_1h["ema20_1h"] = df_1h["close"].ewm(span=20, adjust=False).mean()
+    df_1h["ema50_1h"] = df_1h["close"].ewm(span=50, adjust=False).mean()
+    df_1h["ema200_1h"] = df_1h["close"].ewm(span=200, adjust=False).mean()
+    
+    # 1H ATR
+    h_l = df_1h["high"] - df_1h["low"]
+    h_c = (df_1h["high"] - df_1h["close"].shift(1)).abs()
+    l_c = (df_1h["low"] - df_1h["close"].shift(1)).abs()
+    df_1h["atr_1h"] = pd.concat([h_l, h_c, l_c], axis=1).max(axis=1).rolling(14).mean()
+
+    # 15M Intermedio Trend
     df_15m = df_15m.copy()
     df_15m["ema50_15m"] = df_15m["close"].ewm(span=50, adjust=False).mean()
     df_15m["ema200_15m"] = df_15m["close"].ewm(span=200, adjust=False).mean()
 
+    # 1M ATR
     df_1m = df_1m.copy()
     high_low = df_1m["high"] - df_1m["low"]
     high_close = (df_1m["high"] - df_1m["close"].shift(1)).abs()
@@ -35,28 +87,31 @@ def calculate_indicators(df_1m: pd.DataFrame, df_15m: pd.DataFrame):
     tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
     df_1m["atr_1m"] = tr.rolling(14).mean()
 
-    return df_1m, df_15m
+    return df_1m, df_15m, df_1h
 
 
-def resample_15m_from_1m(df_1m: pd.DataFrame) -> pd.DataFrame:
-    df = df_1m.set_index("datetime")
-    df_15m = df.resample("15min").agg({
-        "open": "first",
-        "high": "max",
-        "low": "min",
-        "close": "last"
-    }).dropna().reset_index()
-    return df_15m
+def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0, risk_pct=0.01, rr=1.5, use_session_filter=True, use_1h_filter=True):
+    df_15m = resample_tf_from_1m(df_1m, "15min")
+    df_1h = resample_tf_from_1m(df_1m, "1h")
+    df_1m, df_15m, df_1h = calculate_indicators(df_1m, df_15m, df_1h)
 
-
-def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0, risk_pct=0.01, rr=1.5, use_session_filter=True):
-    df_15m = resample_15m_from_1m(df_1m)
-    df_1m, df_15m = calculate_indicators(df_1m, df_15m)
+    # Buscar zonas de soporte y resistencia en 1H
+    df_1h_piv = find_pivots(df_1h, length=5)
 
     df_15m_trend = df_15m[["datetime", "close", "ema50_15m", "ema200_15m"]].rename(columns={"close": "close_15m"})
+    df_1h_trend = df_1h_piv[["datetime", "close", "ema20_1h", "ema50_1h", "ema200_1h", "atr_1h", "pivot_high", "pivot_low"]].rename(
+        columns={"close": "close_1h"}
+    )
+
     merged = pd.merge_asof(
         df_1m.sort_values("datetime"),
         df_15m_trend.sort_values("datetime"),
+        on="datetime",
+        direction="backward"
+    )
+    merged = pd.merge_asof(
+        merged.sort_values("datetime"),
+        df_1h_trend.sort_values("datetime"),
         on="datetime",
         direction="backward"
     )
@@ -65,15 +120,14 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
     capital = initial_capital
     active_trade = None
     last_trade_time = None
-    cooldown_bars = 15
+    cooldown_bars = 20
 
-    # Parámetros SMC
-    LOOKBACK_SWING = 15  # Ventana de 15 velas para identificar liquidez previa
-    MAX_CHOCH_WAIT = 6   # Esperar hasta 6 velas tras el sweep para confirmar CHoCH
+    LOOKBACK_SWING = 30  # Ventana de 30 velas (30 min) para mayor relevancia de liquidez
+    MAX_CHOCH_WAIT = 8   # Esperar hasta 8 velas tras el sweep
 
-    pending_sweep = None  # Almacena estado de barrida reciente: {"type": "BULL", "sweep_idx": i, "sweep_price": low, "micro_high": high}
+    pending_sweep = None
 
-    for i in range(50, len(merged)):
+    for i in range(100, len(merged)):
         row = merged.iloc[i]
         dt = row["datetime"]
 
@@ -135,6 +189,24 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
             is_bull_macro = (c15 > ema200_15) and (ema50_15 > ema200_15)
             is_bear_macro = (c15 < ema200_15) and (ema50_15 < ema200_15)
 
+            # Filtro Avanzado de 1H (Evitar compras si 1H se está desplomando)
+            if use_1h_filter:
+                c1h = row["close_1h"]
+                ema20_1h = row["ema20_1h"]
+                ema50_1h = row["ema50_1h"]
+                
+                # Para comprar: 1H debe tener close > EMA50_1H o EMA20_1H > EMA50_1H
+                # Si el precio en 1H está claramente por debajo de la EMA 20 y EMA 50, ¡prohibido comprar!
+                if is_bull_macro and (c1h < ema20_1h and c1h < ema50_1h):
+                    is_bull_macro = False
+                
+                # Para vender: si 1H está por encima de EMA 20 y EMA 50, prohibido vender
+                if is_bear_macro and (c1h > ema20_1h and c1h > ema50_1h):
+                    is_bear_macro = False
+
+            if not is_bull_macro and not is_bear_macro:
+                continue
+
             c = row["close"]
             h = row["high"]
             l = row["low"]
@@ -143,16 +215,14 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
             if np.isnan(atr) or atr <= 0:
                 continue
 
-            # Detectar Liquidity Sweep reciente
-            # Swing low / high de las últimas N velas excluyendo la actual
+            # Detectar Liquidity Sweep con ventana de 30 velas (30 min)
             prev_window = merged.iloc[i - LOOKBACK_SWING: i]
             recent_low = prev_window["low"].min()
             recent_high = prev_window["high"].max()
 
             # PASO 1: Identificar BARRIDA (Sweep)
             if is_bull_macro and (l < recent_low):
-                # Barrió el mínimo pero la vela actual o anterior rechazó
-                micro_high = prev_window["high"].iloc[-3:].max()
+                micro_high = prev_window["high"].iloc[-5:].max()
                 pending_sweep = {
                     "type": "BULL",
                     "sweep_idx": i,
@@ -161,8 +231,7 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
                 }
 
             elif is_bear_macro and (h > recent_high):
-                # Barrió el máximo pero rechazó
-                micro_low = prev_window["low"].iloc[-3:].min()
+                micro_low = prev_window["low"].iloc[-5:].min()
                 pending_sweep = {
                     "type": "BEAR",
                     "sweep_idx": i,
@@ -174,17 +243,15 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
             if pending_sweep:
                 bars_since = i - pending_sweep["sweep_idx"]
                 if bars_since > MAX_CHOCH_WAIT:
-                    pending_sweep = None  # Caducó la oportunidad
+                    pending_sweep = None  # Caducó
                 elif bars_since >= 1:
-                    # Actualizar mínimo/máximo extremo si la barrida continuó
                     if pending_sweep["type"] == "BULL":
                         pending_sweep["sweep_low"] = min(pending_sweep["sweep_low"], l)
-                        # ¿Rompió con fuerza el micro-máximo (CHoCH)?
                         if c > pending_sweep["target_high"]:
                             entry = c
-                            sl = pending_sweep["sweep_low"] - (0.3 * atr)
+                            sl = pending_sweep["sweep_low"] - (0.4 * atr)
                             risk_dist = entry - sl
-                            if risk_dist > (0.4 * atr):
+                            if risk_dist > (0.5 * atr):
                                 tp = entry + (risk_dist * rr)
                                 risk_cash = capital * risk_pct
                                 active_trade = {
@@ -202,12 +269,11 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
 
                     elif pending_sweep["type"] == "BEAR":
                         pending_sweep["sweep_high"] = max(pending_sweep["sweep_high"], h)
-                        # ¿Rompió con fuerza el micro-mínimo (CHoCH)?
                         if c < pending_sweep["target_low"]:
                             entry = c
-                            sl = pending_sweep["sweep_high"] + (0.3 * atr)
+                            sl = pending_sweep["sweep_high"] + (0.4 * atr)
                             risk_dist = sl - entry
-                            if risk_dist > (0.4 * atr):
+                            if risk_dist > (0.5 * atr):
                                 tp = entry - (risk_dist * rr)
                                 risk_cash = capital * risk_pct
                                 active_trade = {
@@ -321,6 +387,7 @@ if __name__ == "__main__":
     parser.add_argument("--risk", type=float, default=0.01)
     parser.add_argument("--rr", type=float, default=1.5)
     parser.add_argument("--no-session-filter", action="store_true")
+    parser.add_argument("--no-1h-filter", action="store_true", help="Desactivar filtro de tendencia de 1 Hora")
     args = parser.parse_args()
 
     if args.csv and os.path.exists(args.csv):
@@ -332,7 +399,8 @@ if __name__ == "__main__":
             initial_capital=args.capital,
             risk_pct=args.risk,
             rr=args.rr,
-            use_session_filter=not args.no_session_filter
+            use_session_filter=not args.no_session_filter,
+            use_1h_filter=not args.no_1h_filter
         )
         print_report(df_trades, args.capital, final_cap, args.symbol, args.risk, args.rr)
     else:

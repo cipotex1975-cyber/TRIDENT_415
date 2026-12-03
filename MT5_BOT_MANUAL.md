@@ -38,15 +38,22 @@ El script lee automáticamente tu archivo `.env` para las notificaciones a Teleg
 
 ## 4. Cómo Iniciar el Bot
 
-1. Abre tu terminal de **MetaTrader 5** en tu cuenta Demo (déjala abierta en segundo plano).
-2. En tu terminal de PowerShell, ejecuta:
+1. Abre tu terminal de **MetaTrader 5** en tu cuenta Demo o Real (déjala abierta en segundo plano).
+2. En tu terminal de PowerShell, elige el modo de ejecución:
 
+### Modo Institucional (Recomendado - Respeta Sesiones Londres/NY):
 ```powershell
-# Monitorear Oro (XAUUSD) y EURUSD
-python bot_scalp_mt5.py --symbols XAUUSD EURUSD
+# Monitorear Oro y Euro en las sesiones de alta liquidez
+python bot_scalp_mt5.py --symbols GOLD EURUSD
 ```
 
-*(Si los nombres de los símbolos en tu broker tienen sufijo como `XAUUSD.pro` o `XAUUSDm`, simplemente ponlos como `--symbols XAUUSD.pro EURUSD.pro`).*
+### Modo Continuo 24 Horas (`--force`):
+Si quieres que el bot evalúe velas de 1 minuto y tome trades a cualquier hora del día (por ejemplo en la tarde o sesión asiática), agrega el parámetro `--force`:
+```powershell
+python bot_scalp_mt5.py --symbols GOLD EURUSD --force
+```
+
+*(Nota: Adapta los nombres según tu broker, por ejemplo `GOLD` en FxPro, o `XAUUSD`, `EURUSD.pro`).*
 
 ---
 
@@ -55,11 +62,8 @@ python bot_scalp_mt5.py --symbols XAUUSD EURUSD
 * **Horarios activos (GMT-6 El Salvador):**
   - **Sesión Londres:** 01:30 AM a 04:30 AM.
   - **Sesión Nueva York:** 06:30 AM a 11:30 AM.
-  *(Fuera de estas sesiones el bot se mantiene en espera para evitar spreads altos).*
-  - Si quieres probarlo a cualquier hora sin importar la sesión, agrega `--force`:
-    ```powershell
-    python bot_scalp_mt5.py --symbols XAUUSD EURUSD --force
-    ```
+  - **Comportamiento sin `--force`:** Fuera de estos horarios el bot permanece despierto pero en espera pasiva sin enviar órdenes.
+  - **Comportamiento con `--force`:** Desactiva la restricción horaria y ejecuta operaciones siempre que se cumpla la estrategia.
 
 * **Flujo de Ejecución:**
   1. Escanea cada 2 segundos las velas cerradas de 1M, el sesgo de 15M y el filtro macro de 1H.

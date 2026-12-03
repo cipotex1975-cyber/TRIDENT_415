@@ -93,3 +93,59 @@ Por tanto:
 | **Resultado Neto (R)** | **-6.0 R** | **+15.5 R** | **Giro a favor de +21.5 R** |
 | **Max Drawdown** | 20.20% | **15.89%** | **-4.31% de reducción** |
 | Rendimiento Capital | -4.15% | **+6.76%** | **Transformó pérdida en beneficio** |
+
+---
+
+## 7. Cómo Simular la Estrategia (Backtest)
+
+Para evaluar el desempeño histórico sobre datos de 1 minuto antes de operar en real o demo:
+
+### A. Descargar Datos Históricos de 1 Minuto
+```bash
+python download_dukascopy.py --symbols XAUUSD EURUSD --intervals 1min --years 1
+```
+
+### B. Simulación Oficial (Con Filtro 1H y Horario de Sesiones)
+```bash
+# Simulación en Oro (XAU/USD)
+python backtest_scalp.py --csv data/XAU_USD_1min.csv --symbol "XAU/USD" --capital 1000 --risk 0.005 --rr 1.5
+
+# Simulación en Euro (EUR/USD)
+python backtest_scalp.py --csv data/EUR_USD_1min.csv --symbol "EUR/USD" --capital 1000 --risk 0.005 --rr 1.5
+```
+
+### C. Simulación Comparativa A/B (Sin Filtro 1H)
+Para verificar la diferencia entre usar y no usar la protección macro 1H:
+```bash
+python backtest_scalp.py --csv data/XAU_USD_1min.csv --symbol "XAU/USD" --capital 1000 --risk 0.005 --rr 1.5 --no-1h-filter
+```
+
+### D. Simulación 24h (Sin Filtro de Sesiones)
+Si deseas simular operando todas las horas del día:
+```bash
+python backtest_scalp.py --csv data/XAU_USD_1min.csv --symbol "XAU/USD" --capital 1000 --risk 0.005 --rr 1.5 --no-session-filter
+```
+
+---
+
+## 8. Cómo Activar el Bot en MT5 (En Vivo)
+
+El bot de ejecución automática `bot_scalp_mt5.py` se conecta en milisegundos con MetaTrader 5:
+
+### Modo 1: Operativa Institucional por Horarios (Por defecto, RECOMENDADO)
+Opera exclusivamente durante los picos de volumen de Londres y Nueva York (01:30–04:30 y 06:30–11:30 GMT-6). Fuera de estos bloques entra en espera pasiva para proteger la cuenta del spread elevado y consolidaciones sucias:
+
+```powershell
+python bot_scalp_mt5.py --symbols GOLD EURUSD
+```
+
+### Modo 2: Operativa Continua 24h (`--force`)
+Fuerza al bot a escanear el mercado las 24 horas del día de forma ininterrumpida, sin importar si está dentro o fuera de las sesiones de Londres/NY. Ideal para pruebas en tardes, sesión asiática o verificación rápida de setups:
+
+```powershell
+python bot_scalp_mt5.py --symbols GOLD EURUSD --force
+```
+
+> [!TIP]
+> Puedes especificar cualquier lista de símbolos según la nomenclatura de tu broker (por ejemplo `GOLD`, `XAUUSD`, `EURUSD`, `EURUSD.pro`).
+

@@ -49,7 +49,7 @@ def init_worker(merged_df, symbol, capital, risk, use_session, use_1h):
 
 def evaluate_combination(params):
     """Evalúa una sola combinación de parámetros sobre los datos pre-calculados."""
-    rr, pullback_pct, lookback, max_wait, sl_mult, cooldown = params
+    rr, pullback_pct, lookback, max_wait, sl_mult, cooldown, choch_wait = params
 
     df_trades, final_cap = run_retest_backtest(
         _global_merged,
@@ -58,7 +58,7 @@ def evaluate_combination(params):
         risk_pct=_global_risk,
         rr=rr,
         lookback_swing=lookback,
-        max_choch_wait=8,
+        max_choch_wait=choch_wait,
         pullback_pct=pullback_pct,
         max_pullback_wait=max_wait,
         sl_atr_mult=sl_mult,
@@ -74,6 +74,7 @@ def evaluate_combination(params):
             "pullback_pct": pullback_pct,
             "lookback": lookback,
             "max_wait": max_wait,
+            "choch_wait": choch_wait,
             "sl_mult": sl_mult,
             "cooldown": cooldown,
             "trades": 0,
@@ -115,6 +116,7 @@ def evaluate_combination(params):
         "pullback_pct": pullback_pct,
         "lookback": lookback,
         "max_wait": max_wait,
+        "choch_wait": choch_wait,
         "sl_mult": sl_mult,
         "cooldown": cooldown,
         "trades": total_trades,
@@ -249,6 +251,7 @@ def generate_html_report(df_results: pd.DataFrame, symbol: str, output_dir: str,
             <td>{int(row['pullback_pct']*100)}%</td>
             <td>{int(row['lookback'])}m</td>
             <td>{int(row['max_wait'])} v</td>
+            <td>{int(row['choch_wait'])} v</td>
             <td>{row['sl_mult']} ATR</td>
             <td>{int(row['trades'])}</td>
             <td>{row['win_rate']:.1f}%</td>
@@ -451,14 +454,15 @@ def generate_html_report(df_results: pd.DataFrame, symbol: str, output_dir: str,
                         <th onclick="sortTable(1, false)">R:R ⬍</th>
                         <th onclick="sortTable(2, true)">Pullback ⬍</th>
                         <th onclick="sortTable(3, true)">Lookback ⬍</th>
-                        <th onclick="sortTable(4, true)">Espera ⬍</th>
-                        <th onclick="sortTable(5, true)">SL ATR ⬍</th>
-                        <th onclick="sortTable(6, true)">Trades ⬍</th>
-                        <th onclick="sortTable(7, true)">Win Rate ⬍</th>
-                        <th onclick="sortTable(8, true)">Profit Factor ⬍</th>
-                        <th onclick="sortTable(9, true)">Retorno ⬍</th>
-                        <th onclick="sortTable(10, true)">Max DD ⬍</th>
-                        <th onclick="sortTable(11, true)">Score ⬍</th>
+                        <th onclick="sortTable(4, true)">Espera Lím ⬍</th>
+                        <th onclick="sortTable(5, true)">Espera CHoCH ⬍</th>
+                        <th onclick="sortTable(6, true)">SL ATR ⬍</th>
+                        <th onclick="sortTable(7, true)">Trades ⬍</th>
+                        <th onclick="sortTable(8, true)">Win Rate ⬍</th>
+                        <th onclick="sortTable(9, true)">Profit Factor ⬍</th>
+                        <th onclick="sortTable(10, true)">Retorno ⬍</th>
+                        <th onclick="sortTable(11, true)">Max DD ⬍</th>
+                        <th onclick="sortTable(12, true)">Score ⬍</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -531,6 +535,9 @@ def main():
     parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (ej. 0.01 para 1 por ciento)")
     parser.add_argument("--workers", type=int, default=None, help="Número de hilos/núcleos CPU (por defecto todos)")
     parser.add_argument("--quick", action="store_true", help="Búsqueda rápida reducida (menos puntos de grid)")
+    parser.add_argument("--choch-wait", type=int, default=8, help="Velas máximas para confirmar CHoCH (por defecto 8)")
+    parser.add_argument("--choch-waits", type=int, nargs="+", default=None, help="Lista de valores de espera CHoCH a probar (ej. --choch-waits 8 10 12)")
+    parser.add_argument("--test-choch-waits", action="store_true", help="Probar comparativa rápida de espera CHoCH en [8, 10, 12] velas")
     parser.add_argument("--no-session-filter", action="store_true", help="Desactivar filtro de sesiones Londres/NY")
     parser.add_argument("--no-1h-filter", action="store_true", help="Desactivar filtro de protección 1H")
     parser.add_argument("--output-dir", type=str, default="reports", help="Carpeta para guardar gráficos y reportes")
@@ -561,24 +568,35 @@ def main():
     print(f"✓ Datos preparados: {len(merged_data):,} barras de 1M listas en {dur_load:.1f}s.")
 
     # 2. Definir Grid de Parámetros
-    if args.quick:
-        # Cuadrícula rápida (12 combinaciones)
+    if args.test_choch_waits:
+        # Cuadrícula comparativa enfocada en evaluar 8 vs 10 vs 12 velas de espera CHoCH (12 combinaciones)
+        rr_list = [1.8, 2.0]
+        pullback_list = [0.382, 0.50]
+        lookback_list = [30]
+        max_wait_list = [8]
+        sl_mult_list = [0.3]
+        cooldown_list = [20]
+        choch_wait_list = [8, 10, 12]
+    elif args.quick:
+        # Cuadrícula rápida estándar (12 combinaciones)
         rr_list = [1.3, 1.5, 1.8, 2.0]
         pullback_list = [0.382, 0.50, 0.618]
         lookback_list = [30]
         max_wait_list = [8]
         sl_mult_list = [0.3]
         cooldown_list = [20]
+        choch_wait_list = args.choch_waits if args.choch_waits else [args.choch_wait]
     else:
-        # Cuadrícula exhaustiva estándar (144 combinaciones)
+        # Cuadrícula exhaustiva estándar
         rr_list = [1.3, 1.5, 1.8, 2.0]
         pullback_list = [0.382, 0.50, 0.618]
         lookback_list = [20, 30, 45]
         max_wait_list = [6, 8]
         sl_mult_list = [0.25, 0.35]
         cooldown_list = [20]
+        choch_wait_list = args.choch_waits if args.choch_waits else [args.choch_wait]
 
-    grid = list(itertools.product(rr_list, pullback_list, lookback_list, max_wait_list, sl_mult_list, cooldown_list))
+    grid = list(itertools.product(rr_list, pullback_list, lookback_list, max_wait_list, sl_mult_list, cooldown_list, choch_wait_list))
     total_combs = len(grid)
     cpu_cores = args.workers if args.workers else (os.cpu_count() or 4)
 
@@ -599,17 +617,17 @@ def main():
     df_results = df_results.sort_values(by=["score", "pf", "return_pct"], ascending=False).reset_index(drop=True)
 
     # 3. Mostrar Tabla de Líderes (Top 10)
-    print("\n" + "=" * 94)
-    print(f"              TOP 10 CONFIGURACIONES ÓPTIMAS RETESTEO ({args.symbol})")
-    print("=" * 94)
-    print(f"{'#':<3} {'R:R':<6} {'Pullback':<10} {'Lookback':<9} {'Espera':<8} {'SL Buf':<8} {'Trades':<8} {'WinRate':<9} {'PF':<7} {'Retorno':<10} {'MaxDD':<8} {'Score':<7}")
-    print("-" * 94)
+    print("\n" + "=" * 102)
+    print(f"               TOP 10 CONFIGURACIONES ÓPTIMAS RETESTEO ({args.symbol})")
+    print("=" * 102)
+    print(f"{'#':<3} {'R:R':<6} {'Pullback':<10} {'Lookback':<9} {'Esp.Lím':<9} {'Esp.CH':<8} {'SL Buf':<8} {'Trades':<8} {'WinRate':<9} {'PF':<7} {'Retorno':<10} {'MaxDD':<8} {'Score':<7}")
+    print("-" * 102)
     for idx in range(min(10, len(df_results))):
         row = df_results.iloc[idx]
         pb_str = f"{int(row['pullback_pct']*100)}%"
-        print(f"{idx+1:<3} 1:{row['rr']:<4} {pb_str:<10} {int(row['lookback'])}m{'':<6} {int(row['max_wait'])} v{'':<4} {row['sl_mult']:<8} "
+        print(f"{idx+1:<3} 1:{row['rr']:<4} {pb_str:<10} {int(row['lookback'])}m{'':<6} {int(row['max_wait'])} v{'':<5} {int(row['choch_wait'])} v{'':<4} {row['sl_mult']:<8} "
               f"{int(row['trades']):<8} {row['win_rate']:>5.1f}%   {row['pf']:>5.2f} {row['return_pct']:>+7.2f}%  {row['max_dd']:>5.2f}% {row['score']:>6.1f}")
-    print("=" * 94)
+    print("=" * 102)
 
     # 4. Generar Visualizaciones y Reporte HTML
     print("\n[3/3] Generando gráficos y reporte interactivo...")
@@ -635,6 +653,7 @@ def main():
             "pullback_pct": float(best["pullback_pct"]),
             "lookback_swing": int(best["lookback"]),
             "max_pullback_wait": int(best["max_wait"]),
+            "max_choch_wait": int(best["choch_wait"]),
             "sl_atr_mult": float(best["sl_mult"]),
             "cooldown_bars": int(best["cooldown"])
         },

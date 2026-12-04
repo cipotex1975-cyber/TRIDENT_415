@@ -86,6 +86,7 @@ def load_retest_symbol_config(symbol: str) -> dict:
         "pullback_pct": DEFAULT_PULLBACK,
         "lookback_swing": DEFAULT_LOOKBACK,
         "max_pullback_wait": DEFAULT_MAX_WAIT,
+        "max_choch_wait": 8,
         "sl_atr_mult": DEFAULT_SL_ATR,
         "cooldown_minutes": DEFAULT_COOLDOWN,
     }
@@ -102,6 +103,7 @@ def load_retest_symbol_config(symbol: str) -> dict:
                         "pullback_pct": float(p.get("pullback_pct", defaults["pullback_pct"])),
                         "lookback_swing": int(p.get("lookback_swing", defaults["lookback_swing"])),
                         "max_pullback_wait": int(p.get("max_pullback_wait", defaults["max_pullback_wait"])),
+                        "max_choch_wait": int(p.get("max_choch_wait", defaults["max_choch_wait"])),
                         "sl_atr_mult": float(p.get("sl_atr_mult", defaults["sl_atr_mult"])),
                         "cooldown_minutes": int(p.get("cooldown_bars", defaults["cooldown_minutes"])),
                     }
@@ -109,7 +111,8 @@ def load_retest_symbol_config(symbol: str) -> dict:
                     pf = perf.get("profit_factor", 0)
                     print(f"[Config] ✓ {symbol}: Cargada configuración optimizada desde {cfg_file} -> "
                           f"R:R 1:{loaded['rr_ratio']} | Pullback: {int(loaded['pullback_pct']*100)}% | "
-                          f"SL Buf: {loaded['sl_atr_mult']} ATR | Espera: {loaded['max_pullback_wait']}v (WR: {wr}% | PF: {pf})")
+                          f"SL Buf: {loaded['sl_atr_mult']} ATR | Espera: {loaded['max_pullback_wait']}v | "
+                          f"CHoCH: {loaded['max_choch_wait']}v (WR: {wr}% | PF: {pf})")
                     return loaded
             except Exception as e:
                 print(f"[Config Error] Leyendo {cfg_file}: {e}")
@@ -478,7 +481,7 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
     # PASO 2: Confirmar CHoCH y CALCULAR ORDEN LÍMITE DE RETESTEO
     if pending:
         pending["bars_count"] += 1
-        if pending["bars_count"] > 8:
+        if pending["bars_count"] > cfg.get("max_choch_wait", 8):
             sym_state["pending_sweep"] = None
             return
 

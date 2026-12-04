@@ -1,0 +1,22 @@
+{
+    "symbol": "USD/JPY",
+    "clean_symbol": "USDJPY",
+    "strategy": "SCALP_SURFER_RETEST_PULLBACK",
+    "updated_at": "2026-12-04T17:13:09.008396",
+    "parameters": {
+        "rr_ratio": 1.8,
+        "pullback_pct": 0.382,
+        "lookback_swing": 30,
+        "max_pullback_wait": 8,
+        "sl_atr_mult": 0.3,
+        "cooldown_bars": 20
+    },
+    "performance": {
+        "total_trades": 167,
+        "win_rate": 39.52,
+        "profit_factor": 1.18,
+        "net_return_pct": 17.63,
+        "max_drawdown_pct": 17.51,
+        "score": 20.64
+    }
+}

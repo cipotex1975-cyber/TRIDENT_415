@@ -1,0 +1,22 @@
+{
+    "symbol": "USD/CAD",
+    "clean_symbol": "USDCAD",
+    "strategy": "SCALP_SURFER_RETEST_PULLBACK",
+    "updated_at": "2026-12-04T17:20:36.111673",
+    "parameters": {
+        "rr_ratio": 1.8,
+        "pullback_pct": 0.382,
+        "lookback_swing": 30,
+        "max_pullback_wait": 8,
+        "sl_atr_mult": 0.3,
+        "cooldown_bars": 20
+    },
+    "performance": {
+        "total_trades": 205,
+        "win_rate": 37.56,
+        "profit_factor": 1.08,
+        "net_return_pct": 9.11,
+        "max_drawdown_pct": 12.58,
+        "score": 13.65
+    }
+}

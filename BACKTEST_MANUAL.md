@@ -38,6 +38,7 @@ Si quieres descargar **2, 3 o más años** sin gastar créditos de TwelveData ni
 2. Descarga los datos en `data/*.csv`:
    ```powershell
    python download_dukascopy.py --years 3 --symbols XAU/USD EUR/USD USD/CAD USD/JPY GBP/JPY
+   python download_dukascopy.py --years 3 --symbols BTC/USD
    ```
 
 ---

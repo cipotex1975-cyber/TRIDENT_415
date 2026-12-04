@@ -1,8 +1,5 @@
 __pycache__/
 *.pyc
-results/
-reports/
 data/
-*.png
-config_scalp_*.json
 .env
+

@@ -2,12 +2,13 @@
     "symbol": "USD/JPY",
     "clean_symbol": "USDJPY",
     "strategy": "SCALP_SURFER_RETEST_PULLBACK",
-    "updated_at": "2026-12-04T17:13:09.008396",
+    "updated_at": "2026-12-04T20:32:07.767570",
     "parameters": {
         "rr_ratio": 1.8,
         "pullback_pct": 0.382,
         "lookback_swing": 30,
         "max_pullback_wait": 8,
+        "max_choch_wait": 8,
         "sl_atr_mult": 0.3,
         "cooldown_bars": 20
     },

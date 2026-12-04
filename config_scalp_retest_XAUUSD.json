@@ -2,12 +2,13 @@
     "symbol": "XAU/USD",
     "clean_symbol": "XAUUSD",
     "strategy": "SCALP_SURFER_RETEST_PULLBACK",
-    "updated_at": "2026-12-04T16:37:46.298055",
+    "updated_at": "2026-12-04T20:15:00.568254",
     "parameters": {
         "rr_ratio": 2.0,
         "pullback_pct": 0.382,
         "lookback_swing": 30,
         "max_pullback_wait": 8,
+        "max_choch_wait": 8,
         "sl_atr_mult": 0.3,
         "cooldown_bars": 20
     },

@@ -10,7 +10,8 @@ Ambos bots pueden ejecutarse simultáneamente en la misma cuenta de MT5 gracias 
 
 | Bot | Script | Temporalidades | Tipo de Orden | Magic Number |
 | :--- | :--- | :---: | :---: | :---: |
-| **SCALP-SURFER SMC** | `bot_scalp_mt5.py` | 1H $\to$ 15M $\to$ 1M | A Mercado | **`415001`** |
+| **SCALP-SURFER SMC (Retesteo)** | `bot_scalp_retest_mt5.py` | 1H $\to$ 15M $\to$ 1M | Límite Fibo (38% / 50%) Post-CHoCH | **`415003`** |
+| **SCALP-SURFER SMC (Original)** | `bot_scalp_mt5.py` | 1H $\to$ 15M $\to$ 1M | A Mercado Post-CHoCH | **`415001`** |
 | **TRIDENT 415** | `bot_trident_mt5.py` | 4H $\to$ 15M $\to$ 5M | Limit al 40% de Retroceso | **`415002`** |
 
 ---

@@ -1,0 +1,568 @@
+"""
+========================================================================================
+🔱 TRIDENT 415 — MT5 Auto Execution Bot (Swing / Day Trading)
+Estrategia Multi-Temporal: 4H (Zonas S/R + EMA50) -> 15M (Wick Trap) -> 5M (Limit 40%)
+Gestión de Órdenes Pendientes Limit, Cancelación por Timeout (30m) y Ejecución en MT5.
+Magic Number: 415002
+========================================================================================
+"""
+
+import argparse
+import io
+import os
+import sys
+import time
+from datetime import datetime, time as dtime, timedelta, timezone
+from typing import Optional
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# MetaTrader 5 import con manejo de error amigable
+try:
+    import MetaTrader5 as mt5
+except ImportError:
+    mt5 = None
+
+# Zona horaria El Salvador (GMT-6)
+EL_SALVADOR_TZ = timezone(timedelta(hours=-6))
+
+# Sesiones de Alta Liquidez: Londres y Nueva York (GMT-6)
+SESSIONS_GMT6 = [
+    (dtime(1, 0), dtime(5, 0)),    # Londres (01:00 AM a 05:00 AM)
+    (dtime(6, 30), dtime(15, 0)),  # Nueva York (06:30 AM a 03:00 PM)
+]
+
+# Configuración por defecto TRIDENT 415
+MAGIC_NUMBER = 415002
+PIVOT_LEN_4H = 5
+ATR_MULT_ZONE = 0.5
+MAX_ZONES = 6
+WICK_RATIO = 2.5
+VALID_WINDOW_5M = 6
+RR_RATIO = 2.0
+SL_BUFFER_ATR = 0.8
+LIMIT_RETRACE = 0.40          # Entrada al 40% de retroceso
+PENDING_TIMEOUT_MINUTES = 30  # Cancelar Buy/Sell Limit tras 30 min (6 velas 5M)
+COOLDOWN_MINUTES = 120        # Cooldown por símbolo tras señal
+RISK_PCT = float(os.getenv("RISK_PCT", "0.01"))
+
+TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
+
+def send_telegram(msg: str, chart_bytes: Optional[bytes] = None):
+    """Envía mensajes y capturas opcionales a Telegram."""
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    try:
+        if chart_bytes:
+            url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+            requests.post(
+                url,
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": msg, "parse_mode": "HTML"},
+                files={"photo": ("chart.png", chart_bytes, "image/png")},
+                timeout=12,
+            )
+        else:
+            url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+            requests.post(
+                url,
+                json={"chat_id": TELEGRAM_CHAT_ID, "text": msg, "parse_mode": "HTML"},
+                timeout=8,
+            )
+    except Exception as e:
+        print(f"[Telegram Error] {e}")
+
+
+def in_session(dt: datetime) -> bool:
+    """Verifica si la hora actual está dentro de las sesiones de Londres o Nueva York (Lunes a Viernes)."""
+    if dt.weekday() >= 5:  # Sábado o Domingo cerrado para Forex/Metales
+        return False
+    t = dt.time()
+    for s_start, s_end in SESSIONS_GMT6:
+        if s_start <= t <= s_end:
+            return True
+    return False
+
+
+def get_rates_df(symbol: str, timeframe, n_bars: int = 150) -> pd.DataFrame:
+    """Extrae velas directamente desde el terminal MT5 local."""
+    rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, n_bars)
+    if rates is None or len(rates) == 0:
+        return pd.DataFrame()
+    df = pd.DataFrame(rates)
+    df["datetime"] = pd.to_datetime(df["time"], unit="s")
+    return df[["datetime", "open", "high", "low", "close", "tick_volume"]]
+
+
+def calc_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    high_low = df["high"] - df["low"]
+    high_close = (df["high"] - df["close"].shift()).abs()
+    low_close = (df["low"] - df["close"].shift()).abs()
+    tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+    return tr.rolling(period).mean()
+
+
+def detect_4h_zones(df4h: pd.DataFrame) -> tuple[list[tuple[float, float]], list[tuple[float, float]], int]:
+    """Identifica zonas vivas de Soporte y Resistencia 4H e invalida las penetradas."""
+    atr = calc_atr(df4h, 14)
+    ema50 = df4h["close"].ewm(span=50, adjust=False).mean()
+    res_zones: list[tuple[float, float]] = []
+    sup_zones: list[tuple[float, float]] = []
+
+    n = PIVOT_LEN_4H
+    for i in range(n, len(df4h)):
+        c4_close = df4h["close"].iloc[i]
+        res_zones = [(b, t) for (b, t) in res_zones if c4_close <= t]
+        sup_zones = [(b, t) for (b, t) in sup_zones if c4_close >= b]
+
+        piv_i = i - n
+        if piv_i >= n:
+            cur_atr = atr.iloc[piv_i]
+            if not np.isnan(cur_atr):
+                half_w = cur_atr * ATR_MULT_ZONE * 0.5
+                if df4h["high"].iloc[piv_i] == df4h["high"].iloc[piv_i - n : piv_i + n + 1].max():
+                    res_zones.append((df4h["high"].iloc[piv_i] - half_w, df4h["high"].iloc[piv_i] + half_w))
+                if df4h["low"].iloc[piv_i] == df4h["low"].iloc[piv_i - n : piv_i + n + 1].min():
+                    sup_zones.append((df4h["low"].iloc[piv_i] - half_w, df4h["low"].iloc[piv_i] + half_w))
+
+    trend_4h = 1 if df4h["close"].iloc[-1] > ema50.iloc[-1] else -1
+    return res_zones[-MAX_ZONES:], sup_zones[-MAX_ZONES:], trend_4h
+
+
+def price_in_zones(low: float, high: float, zones: list[tuple[float, float]]) -> bool:
+    return any(high >= bot and low <= top for bot, top in zones)
+
+
+def generate_chart(
+    df: pd.DataFrame,
+    symbol: str,
+    title: str,
+    res_zones: list[tuple[float, float]],
+    sup_zones: list[tuple[float, float]],
+    entry: Optional[float] = None,
+    sl: Optional[float] = None,
+    tp: Optional[float] = None,
+) -> Optional[bytes]:
+    """Genera gráfico en memoria con estilo trading dark theme."""
+    try:
+        sub = df.tail(35).reset_index(drop=True)
+        fig, ax = plt.subplots(figsize=(10, 5), dpi=130)
+        fig.patch.set_facecolor("#131722")
+        ax.set_facecolor("#131722")
+
+        for idx, row in sub.iterrows():
+            color = "#26a69a" if row["close"] >= row["open"] else "#ef5350"
+            ax.plot([idx, idx], [row["low"], row["high"]], color=color, linewidth=1.1, zorder=2)
+            body_bot = min(row["open"], row["close"])
+            body_h = max(abs(row["close"] - row["open"]), (sub["high"].max() - sub["low"].min()) * 0.002)
+            ax.bar(idx, body_h, bottom=body_bot, width=0.6, color=color, edgecolor=color, zorder=3)
+
+        y_min = sub["low"].min()
+        y_max = sub["high"].max()
+        pad = (y_max - y_min) * 0.12
+        y_lo, y_hi = y_min - pad, y_max + pad
+
+        for bot, top in res_zones:
+            if top >= y_lo and bot <= y_hi:
+                ax.axhspan(bot, top, color="#ef5350", alpha=0.18, zorder=1)
+        for bot, top in sup_zones:
+            if top >= y_lo and bot <= y_hi:
+                ax.axhspan(bot, top, color="#26a69a", alpha=0.18, zorder=1)
+
+        if entry is not None:
+            ax.axhline(entry, color="#2962ff", linestyle="--", linewidth=1.3, label=f"Entrada: {entry:.5f}")
+        if sl is not None:
+            ax.axhline(sl, color="#ef5350", linestyle="--", linewidth=1.3, label=f"SL: {sl:.5f}")
+        if tp is not None:
+            ax.axhline(tp, color="#26a69a", linestyle="--", linewidth=1.3, label=f"TP: {tp:.5f}")
+
+        if entry is not None or sl is not None or tp is not None:
+            ax.legend(loc="upper left", facecolor="#1e222d", edgecolor="#363a45", labelcolor="white", fontsize=9)
+
+        ax.set_title(f"🔱 TRIDENT 415 — {symbol} ({title})", color="white", fontsize=11, fontweight="bold", pad=8)
+        ax.tick_params(colors="#b2b5be", labelsize=8)
+        ax.grid(color="#2a2e39", linestyle=":", linewidth=0.7)
+        step = max(1, len(sub) // 6)
+        xticks = list(range(0, len(sub), step))
+        ax.set_xticks(xticks)
+        ax.set_xticklabels([sub["datetime"].iloc[i].strftime("%H:%M") for i in xticks], rotation=0)
+
+        for spine in ax.spines.values():
+            spine.set_color("#363a45")
+
+        buf = io.BytesIO()
+        plt.tight_layout()
+        fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
+        plt.close(fig)
+        buf.seek(0)
+        return buf.getvalue()
+    except Exception as e:
+        print(f"[Chart Error] {e}")
+        return None
+
+
+def calculate_lot_size(symbol: str, risk_cash: float, risk_dist: float) -> float:
+    """Calcula el tamaño de lote exacto respetando ticks, valores y broker limits."""
+    sym_info = mt5.symbol_info(symbol)
+    if sym_info is None:
+        return 0.01
+
+    point = sym_info.point
+    tick_value = sym_info.trade_tick_value
+    tick_size = sym_info.trade_tick_size
+
+    if tick_size == 0 or point == 0 or tick_value == 0 or risk_dist <= 0:
+        return 0.01
+
+    ticks_at_risk = risk_dist / tick_size
+    money_per_lot = ticks_at_risk * tick_value
+
+    if money_per_lot <= 0:
+        return 0.01
+
+    lot = risk_cash / money_per_lot
+
+    step = sym_info.volume_step if sym_info.volume_step > 0 else 0.01
+    min_lot = sym_info.volume_min if sym_info.volume_min > 0 else 0.01
+    max_lot = sym_info.volume_max if sym_info.volume_max > 0 else 100.0
+
+    lot = round(lot / step) * step
+    lot = max(min_lot, min(max_lot, lot))
+    return round(lot, 2)
+
+
+def cancel_expired_pending_orders():
+    """Cancela órdenes pendientes Limit que superen el tiempo límite sin ser activadas."""
+    orders = mt5.orders_get()
+    if not orders:
+        return
+
+    now_ts = datetime.now().timestamp()
+    timeout_sec = PENDING_TIMEOUT_MINUTES * 60
+
+    for ord in orders:
+        if ord.magic == MAGIC_NUMBER:
+            order_time = ord.time_setup
+            if (now_ts - order_time) >= timeout_sec:
+                request = {
+                    "action": mt5.TRADE_ACTION_REMOVE,
+                    "order": ord.ticket,
+                    "magic": MAGIC_NUMBER,
+                }
+                res = mt5.order_send(request)
+                if res.retcode == mt5.TRADE_RETCODE_DONE:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⏱️ Orden pendiente #{ord.ticket} ({ord.symbol}) cancelada por timeout (> {PENDING_TIMEOUT_MINUTES}m).")
+                    send_telegram(
+                        f"⏱️ <b>TRIDENT 415 — Orden Pendiente Cancelada</b>\n"
+                        f"Símbolo: {ord.symbol} | Ticket: #{ord.ticket}\n"
+                        f"Motivo: No se activó el retroceso en {PENDING_TIMEOUT_MINUTES} min."
+                    )
+
+
+def execute_trident_order(symbol: str, order_direction: str, limit_price: float, sl: float, tp: float, chart_bytes: Optional[bytes] = None):
+    """Coloca orden pendiente Limit en MT5 o entra a mercado si el precio ya está en zona."""
+    sym_info = mt5.symbol_info(symbol)
+    if not sym_info:
+        print(f"Error: no se encontró info para {symbol}")
+        return False
+
+    if not sym_info.visible:
+        mt5.symbol_select(symbol, True)
+
+    account_info = mt5.account_info()
+    balance = account_info.balance if account_info else 1000.0
+    risk_cash = balance * RISK_PCT
+
+    digits = sym_info.digits
+    limit_price = round(limit_price, digits)
+    sl = round(sl, digits)
+    tp = round(tp, digits)
+    risk_dist = abs(limit_price - sl)
+
+    lot = calculate_lot_size(symbol, risk_cash, risk_dist)
+    tick = mt5.symbol_info_tick(symbol)
+    if not tick:
+        return False
+
+    if order_direction == "BUY":
+        current_price = tick.ask
+        # Si el precio actual ya cayó a o por debajo de la entrada límite, ejecutar a mercado
+        if current_price <= limit_price:
+            order_type = mt5.ORDER_TYPE_BUY
+            action_type = mt5.TRADE_ACTION_DEAL
+            exec_price = round(current_price, digits)
+            desc_order = "BUY (A Mercado)"
+        else:
+            order_type = mt5.ORDER_TYPE_BUY_LIMIT
+            action_type = mt5.TRADE_ACTION_PENDING
+            exec_price = limit_price
+            desc_order = f"BUY LIMIT (Retroceso {int(LIMIT_RETRACE * 100)}%)"
+    else:
+        current_price = tick.bid
+        # Si el precio actual ya subió a o por encima de la entrada límite, ejecutar a mercado
+        if current_price >= limit_price:
+            order_type = mt5.ORDER_TYPE_SELL
+            action_type = mt5.TRADE_ACTION_DEAL
+            exec_price = round(current_price, digits)
+            desc_order = "SELL (A Mercado)"
+        else:
+            order_type = mt5.ORDER_TYPE_SELL_LIMIT
+            action_type = mt5.TRADE_ACTION_PENDING
+            exec_price = limit_price
+            desc_order = f"SELL LIMIT (Retroceso {int(LIMIT_RETRACE * 100)}%)"
+
+    request = {
+        "action": action_type,
+        "symbol": symbol,
+        "volume": lot,
+        "type": order_type,
+        "price": exec_price,
+        "sl": sl,
+        "tp": tp,
+        "deviation": 25,
+        "magic": MAGIC_NUMBER,
+        "comment": "TRIDENT_415_MT5",
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": mt5.ORDER_FILLING_IOC if action_type == mt5.TRADE_ACTION_DEAL else mt5.ORDER_FILLING_RETURN,
+    }
+
+    result = mt5.order_send(request)
+    if result.retcode != mt5.TRADE_RETCODE_DONE and action_type == mt5.TRADE_ACTION_DEAL:
+        request["type_filling"] = mt5.ORDER_FILLING_RETURN
+        result = mt5.order_send(request)
+
+    if result.retcode == mt5.TRADE_RETCODE_DONE:
+        icon = "🟢" if order_direction == "BUY" else "🔴"
+        msg = (
+            f"🔱 <b>TRIDENT 415 — Orden Enviada a MT5</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{icon} <b>Tipo:</b> {desc_order} en {symbol}\n"
+            f"📦 <b>Lote:</b> {lot:.2f} | 💵 <b>Riesgo:</b> ${risk_cash:.2f} ({RISK_PCT*100:.1f}%)\n"
+            f"📍 <b>Precio Orden:</b> {exec_price}\n"
+            f"🛑 <b>Stop Loss:</b> {sl}\n"
+            f"🏆 <b>Take Profit:</b> {tp} (R:R 1:{RR_RATIO:.1f})\n"
+            f"🆔 <b>Ticket MT5:</b> #{result.order}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"<i>Sincronía 4H S/R -> 15M Wick Trap -> 5M Break.</i>"
+        )
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: {desc_order} {lot}L @ {exec_price} enviado con éxito! Ticket #{result.order}")
+        send_telegram(msg, chart_bytes)
+        return True
+    else:
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] Error al enviar orden {symbol}: retcode={result.retcode}, comment={result.comment}")
+        return False
+
+
+def analyze_symbol(symbol: str, state: dict):
+    """Motor de análisis de 3 marcos temporales (4H -> 15M -> 5M) para MT5."""
+    if symbol not in state:
+        state[symbol] = {
+            "last_15m_time": None,
+            "last_5m_time": None,
+            "bear_rej_level": None,
+            "bull_rej_level": None,
+            "bars_bear": 999,
+            "bars_bull": 999,
+            "last_4h_fetch": 0.0,
+            "res_zones": [],
+            "sup_zones": [],
+            "trend_4h": 0,
+            "last_trade_time": None,
+        }
+
+    sym_state = state[symbol]
+
+    # Verificar si ya existe posición o límite abierta con Magic 415002
+    positions = mt5.positions_get(symbol=symbol)
+    if positions:
+        for pos in positions:
+            if pos.magic == MAGIC_NUMBER:
+                return
+
+    orders = mt5.orders_get(symbol=symbol)
+    if orders:
+        for ord in orders:
+            if ord.magic == MAGIC_NUMBER:
+                return
+
+    # Cooldown tras operación previa
+    if sym_state["last_trade_time"]:
+        if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (COOLDOWN_MINUTES * 60):
+            return
+
+    # 1. Macro 4H: Zonas S/R y Tendencia EMA 50 (refrescar cada 30 min)
+    if time.time() - sym_state["last_4h_fetch"] >= 1800 or not sym_state["res_zones"]:
+        df4h = get_rates_df(symbol, mt5.TIMEFRAME_H4, 120)
+        if not df4h.empty and len(df4h) >= 60:
+            sym_state["res_zones"], sym_state["sup_zones"], sym_state["trend_4h"] = detect_4h_zones(df4h)
+            sym_state["last_4h_fetch"] = time.time()
+
+    res_zones = sym_state["res_zones"]
+    sup_zones = sym_state["sup_zones"]
+    trend_4h = sym_state["trend_4h"]
+
+    if not res_zones and not sup_zones:
+        return
+
+    # 2. Intermedio 15M: Trampa de Mechas (Wick Trap)
+    df15m = get_rates_df(symbol, mt5.TIMEFRAME_M15, 60)
+    if df15m.empty or len(df15m) < 20:
+        return
+
+    c15 = df15m.iloc[-2]
+    body15 = max(abs(c15["close"] - c15["open"]), 1e-6)
+    upper_wick = c15["high"] - max(c15["open"], c15["close"])
+    lower_wick = min(c15["open"], c15["close"]) - c15["low"]
+
+    bear_rej = (
+        trend_4h == -1
+        and price_in_zones(c15["low"], c15["high"], res_zones)
+        and upper_wick >= body15 * WICK_RATIO
+        and c15["close"] < c15["open"]
+    )
+    bull_rej = (
+        trend_4h == 1
+        and price_in_zones(c15["low"], c15["high"], sup_zones)
+        and lower_wick >= body15 * WICK_RATIO
+        and c15["close"] > c15["open"]
+    )
+
+    if sym_state["last_15m_time"] != c15["datetime"]:
+        sym_state["last_15m_time"] = c15["datetime"]
+        if bear_rej:
+            sym_state["bear_rej_level"] = c15["high"]
+            sym_state["bars_bear"] = 0
+            chart = generate_chart(df15m, symbol, "Rechazo Bajista 15M", res_zones, sup_zones)
+            send_telegram(f"🟠 <b>RECHAZO BAJISTA 15M</b> | {symbol} | Precio: {c15['close']}", chart)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Rechazo Bajista 15M detectado en {c15['high']:.4f}")
+
+        if bull_rej:
+            sym_state["bull_rej_level"] = c15["low"]
+            sym_state["bars_bull"] = 0
+            chart = generate_chart(df15m, symbol, "Rechazo Alcista 15M", res_zones, sup_zones)
+            send_telegram(f"🔵 <b>RECHAZO ALCISTA 15M</b> | {symbol} | Precio: {c15['close']}", chart)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Rechazo Alcista 15M detectado en {c15['low']:.4f}")
+
+    # 3. Micro 5M: Quiebre de Estructura e Ingreso Limit
+    df5m = get_rates_df(symbol, mt5.TIMEFRAME_M5, 60)
+    if df5m.empty or len(df5m) < 25:
+        return
+
+    atr5 = calc_atr(df5m, 14).iloc[-2]
+    c5 = df5m.iloc[-2]
+    prev5 = df5m.iloc[-3]
+
+    if sym_state["last_5m_time"] != c5["datetime"]:
+        sym_state["last_5m_time"] = c5["datetime"]
+
+        # Confirmación SHORT
+        if sym_state["bars_bear"] < VALID_WINDOW_5M and sym_state["bear_rej_level"] is not None:
+            sym_state["bars_bear"] += 1
+            if c5["close"] < c5["open"] and c5["close"] < prev5["low"]:
+                limit_entry = c5["low"] + (c5["high"] - c5["low"]) * LIMIT_RETRACE
+                sl = sym_state["bear_rej_level"] + (atr5 * SL_BUFFER_ATR if not np.isnan(atr5) else 0)
+                risk = max(sl - limit_entry, 1e-5)
+                tp = limit_entry - risk * RR_RATIO
+                sym_state["bars_bear"] = 999
+
+                chart = generate_chart(df5m, symbol, "Sell Limit 5M", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
+                if execute_trident_order(symbol, "SELL", limit_entry, sl, tp, chart):
+                    sym_state["last_trade_time"] = datetime.now()
+
+        # Confirmación LONG
+        if sym_state["bars_bull"] < VALID_WINDOW_5M and sym_state["bull_rej_level"] is not None:
+            sym_state["bars_bull"] += 1
+            if c5["close"] > c5["open"] and c5["close"] > prev5["high"]:
+                limit_entry = c5["high"] - (c5["high"] - c5["low"]) * LIMIT_RETRACE
+                sl = sym_state["bull_rej_level"] - (atr5 * SL_BUFFER_ATR if not np.isnan(atr5) else 0)
+                risk = max(limit_entry - sl, 1e-5)
+                tp = limit_entry + risk * RR_RATIO
+                sym_state["bars_bull"] = 999
+
+                chart = generate_chart(df5m, symbol, "Buy Limit 5M", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
+                if execute_trident_order(symbol, "BUY", limit_entry, sl, tp, chart):
+                    sym_state["last_trade_time"] = datetime.now()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Bot TRIDENT 415 MT5 Auto-Execution (4H -> 15M -> 5M)")
+    parser.add_argument("--symbols", nargs="+", default=["XAUUSD", "USDCHF", "USDJPY", "AUDUSD", "USDCAD"], help="Lista de símbolos MT5")
+    parser.add_argument("--force", action="store_true", help="Ignorar filtro de horarios Londres/NY")
+    args = parser.parse_args()
+
+    if mt5 is None:
+        print("Error: La librería MetaTrader5 no está instalada.")
+        print("Ejecuta: pip install MetaTrader5")
+        sys.exit(1)
+
+    print("==================================================")
+    print("      TRIDENT 415 — MT5 Auto Execution Bot")
+    print("==================================================")
+
+    if not mt5.initialize():
+        print(f"Error al conectar con MetaTrader 5: {mt5.last_error()}")
+        sys.exit(1)
+
+    acc = mt5.account_info()
+    acc_login = acc.login if acc else "Demo"
+    acc_bal = acc.balance if acc else 1000.0
+
+    if acc:
+        print("Conectado a MT5 exitosamente:")
+        print(f"  Cuenta  : #{acc.login} ({acc.company})")
+        print(f"  Servidor: {acc.server}")
+        print(f"  Balance : ${acc.balance:,.2f} {acc.currency}")
+        print(f"  Apalancamiento: 1:{acc.leverage}")
+    else:
+        print("Conectado a MT5 (sin datos de cuenta).")
+
+    print(f"Símbolos activos : {', '.join(args.symbols)}")
+    print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
+    print(f"Ratio R:R        : 1:{RR_RATIO:.1f}")
+    print(f"Magic Number     : {MAGIC_NUMBER}")
+    print("Horario activo   : Londres (01:00-05:00) y NY (06:30-15:00 GMT-6)")
+    print("==================================================\n")
+
+    startup_msg = (
+        "🔱 <b>Bot MT5 TRIDENT 415 Iniciado</b>\n"
+        f"Conectado a cuenta #{acc_login} | Balance: ${acc_bal:,.2f}\n"
+        f"Monitoreando: {', '.join(args.symbols)}\n"
+        f"Esquema: 4H S/R -> 15M Wick Trap -> 5M Limit (RR 1:{RR_RATIO:.1f})\n"
+        f"Magic: {MAGIC_NUMBER} | Timeout Limit: {PENDING_TIMEOUT_MINUTES}m"
+    )
+    send_telegram(startup_msg)
+
+    state = {}
+    try:
+        while True:
+            now_sv = datetime.now(EL_SALVADOR_TZ)
+
+            # Cancelar órdenes pendientes que hayan expirado
+            cancel_expired_pending_orders()
+
+            # Monitorear según horario de sesión o con --force
+            if args.force or in_session(now_sv):
+                for sym in args.symbols:
+                    analyze_symbol(sym, state)
+            else:
+                pass  # Fuera de sesión Londres / NY
+
+            time.sleep(15)  # Escaneo cada 15 segundos al ritmo de velas de 5 minutos
+    except KeyboardInterrupt:
+        print("\nDeteniendo bot TRIDENT 415...")
+    finally:
+        mt5.shutdown()
+        print("Conexión con MT5 cerrada.")
+
+
+if __name__ == "__main__":
+    main()

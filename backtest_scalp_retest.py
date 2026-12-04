@@ -450,7 +450,7 @@ if __name__ == "__main__":
     parser.add_argument("--rr", type=float, default=1.5)
     parser.add_argument("--lookback-swing", type=int, default=30, help="Ventana de barrida (minutos/velas)")
     parser.add_argument("--max-choch-wait", type=int, default=8, help="Máximo de velas para confirmar CHoCH")
-    parser.add_argument("--pullback-pct", type=float, default=0.50, help="Porcentaje de retroceso del impulso (0.50 = 50%)")
+    parser.add_argument("--pullback-pct", type=float, default=0.50, help="Porcentaje de retroceso del impulso (ej. 0.50 para 50 por ciento)")
     parser.add_argument("--max-pullback-wait", type=int, default=8, help="Máximo de velas para esperar que toque la orden límite")
     parser.add_argument("--sl-atr-mult", type=float, default=0.3, help="Multiplicador ATR de holgura para SL")
     parser.add_argument("--cooldown-bars", type=int, default=20, help="Velas de enfriamiento tras cerrar trade")

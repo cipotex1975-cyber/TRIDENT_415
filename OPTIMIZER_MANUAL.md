@@ -76,17 +76,26 @@ Al finalizar la simulación, el script imprime un ranking ordenado por solidez m
 
 ---
 
-## 5. Visualizaciones Generadas (`reports/`)
+## 5. Visualizaciones y Reportes Generados (`reports/`)
 
-Los gráficos se guardan automáticamente en la carpeta `reports/`:
+Los reportes se guardan automáticamente en la carpeta `reports/`:
 
-### 1. Mapa de Calor (*Heatmap*: `heatmap_scalp_<SYMBOL>.png`)
+### 1. Dashboard Interactivo en HTML (`report_scalp_<SYMBOL>.html`)
+* **Apertura instantánea:** Haz doble clic sobre el archivo para abrirlo en cualquier navegador (Chrome, Edge, Firefox).
+* **Métricas Clave:** Tarjetas superiores con la combinación ganadora, Retorno Neto, Win Rate, Profit Factor y Max Drawdown.
+* **Gráficos Integrados:** Visualiza tanto el Mapa de Calor como la Dispersión de Riesgo/Retorno en un solo lugar.
+* **Tabla 100% Interactiva:**
+  * **Ordenación por columnas:** Haz clic en cualquier encabezado (ej. *Profit Factor*, *Max DD*, *Win Rate*, *Retorno*) para ordenar de mayor a menor o viceversa.
+  * **Filtro de búsqueda en vivo:** Escribe en la caja de texto (ej. `1:1.5` o `30m`) para filtrar combinaciones instantáneamente.
+  * **Funciona sin internet:** JavaScript puro y autocontenido (no requiere librerías externas ni conexión a la red).
+
+### 2. Mapa de Calor (*Heatmap*: `heatmap_scalp_<SYMBOL>.png`)
 * **Eje X:** Ratio R:R (`1:1.3` a `1:2.0`).
 * **Eje Y:** Ventana de Barrida (`20m`, `30m`, `45m`).
 * **Color / Valor:** Promedio de Profit Factor.
 * **Cómo interpretarlo:** Busca una **"meseta" verde** (zona donde varias celdas adyacentes son rentables). Evita elegir una celda aislada rodeada de casillas rojas (indicio de sobreajuste).
 
-### 2. Dispersión Riesgo-Retorno (*Scatter Plot*: `scatter_risk_return_<SYMBOL>.png`)
+### 3. Dispersión Riesgo-Retorno (*Scatter Plot*: `scatter_risk_return_<SYMBOL>.png`)
 * **Eje X:** Máximo Drawdown (%).
 * **Eje Y:** Retorno Total Acumulado (%).
 * **Tamaño del Punto:** Volumen de operaciones.

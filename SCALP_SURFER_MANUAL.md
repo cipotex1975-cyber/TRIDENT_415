@@ -15,13 +15,18 @@ Por tanto:
 
 | Nivel | Temporalidad | Función | Regla Mecánica |
 | :--- | :---: | :--- | :--- |
-| **Macro / Seguridad** | **1H** | Filtro Anti-Desplome / Anti-Rally | **EMA 20** + **EMA 50** en 1H |
-| **Intermedio / Sesgo**| **15M** | Dirección de Tendencia (Semáforo) | **EMA 200** + **EMA 50** en 15M |
+| **Macro / Seguridad** | **1H** | Filtro Anti-Desplome / Anti-Rally | **EMA 20** + **EMA 50** en 1H (Vela Cerrada `iloc[-2]`) |
+| **Intermedio / Sesgo**| **15M** | Dirección de Tendencia (Semáforo) | **EMA 200** + **EMA 50** en 15M (Vela Cerrada `iloc[-2]`) |
 | **Micro / Gatillo** | **1M** | Barrida de Liquidez + CHoCH | **Sweep de Swing (30 velas) + Quiebre Micro (últimas 5 velas)** |
 
 ---
 
 ## 3. Reglas de Filtrado Macro e Intermedio
+
+> [!IMPORTANT]
+> **Confirmación por Velas Cerradas:**
+> Tanto el semáforo intermedio de 15M como la protección macro de 1H se calculan estrictamente sobre la **última vela cerrada confirmada** (`iloc[-2]` en tiempo real y `.shift(1)` en backtesting).
+> Esto elimina el riesgo de *repintado* (flickering), impidiendo que una mecha transitoria dentro de una vela en formación engañe al algoritmo y dispare órdenes sin confirmación de cierre.
 
 ### A. Semáforo Intermedio (15M)
 * **🟢 MODO COMPRAS (Bullish):** $Close_{15M} > EMA200_{15M}$ y $EMA50_{15M} > EMA200_{15M}$.

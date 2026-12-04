@@ -191,7 +191,7 @@ def analyze_symbol(symbol: str, state: dict):
         if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (COOLDOWN_MINUTES * 60):
             return
 
-    # 1. Obtener velas 15M para el Semáforo de Tendencia
+    # 1. Obtener velas 15M para el Semáforo de Tendencia (Vela CERRADA confirmada iloc[-2])
     df_15m = get_rates_df(symbol, mt5.TIMEFRAME_M15, 250)
     if df_15m.empty or len(df_15m) < 200:
         return
@@ -199,27 +199,29 @@ def analyze_symbol(symbol: str, state: dict):
     df_15m["ema50"] = df_15m["close"].ewm(span=50, adjust=False).mean()
     df_15m["ema200"] = df_15m["close"].ewm(span=200, adjust=False).mean()
 
-    c15 = df_15m["close"].iloc[-1]
-    ema50_15 = df_15m["ema50"].iloc[-1]
-    ema200_15 = df_15m["ema200"].iloc[-1]
+    # Usar iloc[-2] (última vela cerrada confirmada, evitando falsas mechas en vivo)
+    c15 = df_15m["close"].iloc[-2]
+    ema50_15 = df_15m["ema50"].iloc[-2]
+    ema200_15 = df_15m["ema200"].iloc[-2]
 
     is_bull_macro = (c15 > ema200_15) and (ema50_15 > ema200_15)
     is_bear_macro = (c15 < ema200_15) and (ema50_15 < ema200_15)
 
-    # 1.1 Filtro Avanzado Macro 1H (Protección contra desplomes/rallies agresivos)
+    # 1.1 Filtro Avanzado Macro 1H (Vela CERRADA confirmada iloc[-2])
     df_1h = get_rates_df(symbol, mt5.TIMEFRAME_H1, 100)
     if not df_1h.empty and len(df_1h) >= 50:
         df_1h["ema20"] = df_1h["close"].ewm(span=20, adjust=False).mean()
         df_1h["ema50"] = df_1h["close"].ewm(span=50, adjust=False).mean()
-        c1h = df_1h["close"].iloc[-1]
-        ema20_1h = df_1h["ema20"].iloc[-1]
-        ema50_1h = df_1h["ema50"].iloc[-1]
+        
+        c1h = df_1h["close"].iloc[-2]
+        ema20_1h = df_1h["ema20"].iloc[-2]
+        ema50_1h = df_1h["ema50"].iloc[-2]
 
-        # Para Comprar: Prohibido si 1H se está desplomando por debajo de EMA20 y EMA50
+        # Para Comprar: Prohibido si 1H cerró por debajo de EMA20 y EMA50
         if is_bull_macro and (c1h < ema20_1h and c1h < ema50_1h):
             is_bull_macro = False
 
-        # Para Vender: Prohibido si 1H está en rally explosivo por encima de EMA20 y EMA50
+        # Para Vender: Prohibido si 1H cerró por encima de EMA20 y EMA50
         if is_bear_macro and (c1h > ema20_1h and c1h > ema50_1h):
             is_bear_macro = False
 

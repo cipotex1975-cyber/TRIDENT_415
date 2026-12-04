@@ -66,8 +66,8 @@ python bot_scalp_mt5.py --symbols GOLD EURUSD --force
   - **Comportamiento con `--force`:** Desactiva la restricción horaria y ejecuta operaciones siempre que se cumpla la estrategia.
 
 * **Flujo de Ejecución:**
-  1. Escanea cada 2 segundos las velas cerradas de 1M, el sesgo de 15M y el filtro macro de 1H.
-  2. **Filtro Anti-Colapso 1H:** Prohíbe compras si el precio en 1H cae por debajo de EMA 20 y EMA 50; prohíbe ventas si sube con fuerza por encima de ambas.
+  1. Escanea cada 2 segundos las velas cerradas de 1M, el sesgo de 15M (vela cerrada confirmada `iloc[-2]`) y el filtro macro de 1H (vela cerrada confirmada `iloc[-2]`). Usar velas cerradas evita el repintado (*repainting*) provocado por mechas transitorias en velas vivas.
+  2. **Filtro Anti-Colapso 1H:** Prohíbe compras si el precio de cierre en 1H cae por debajo de EMA 20 y EMA 50; prohíbe ventas si sube con fuerza por encima de ambas.
   3. **Barrida de Liquidez (Sweep):** Monitorea quiebres falsos en ventana de 30 velas (30 min) en 1M.
   4. **Quiebre de Estructura (CHoCH):** Espera confirmación en las siguientes 8 velas rompiendo el micro-pivote de las últimas 5 velas.
   5. Lee tu balance real de MT5 y calcula los lotes exactos para arriesgar el 1% (o el valor de `RISK_PCT`).

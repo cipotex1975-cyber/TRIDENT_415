@@ -99,9 +99,15 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
     df_1h_piv = find_pivots(df_1h, length=5)
 
     df_15m_trend = df_15m[["datetime", "close", "ema50_15m", "ema200_15m"]].rename(columns={"close": "close_15m"})
+    # Desplazar 1 barra (shift) para usar exclusivamente velas CERRADAS (refleja fielmente iloc[-2] de MT5 y evita lookahead)
+    cols_15m = ["close_15m", "ema50_15m", "ema200_15m"]
+    df_15m_trend[cols_15m] = df_15m_trend[cols_15m].shift(1)
+
     df_1h_trend = df_1h_piv[["datetime", "close", "ema20_1h", "ema50_1h", "ema200_1h", "atr_1h", "pivot_high", "pivot_low"]].rename(
         columns={"close": "close_1h"}
     )
+    cols_1h = ["close_1h", "ema20_1h", "ema50_1h", "ema200_1h", "atr_1h", "pivot_high", "pivot_low"]
+    df_1h_trend[cols_1h] = df_1h_trend[cols_1h].shift(1)
 
     merged = pd.merge_asof(
         df_1m.sort_values("datetime"),

@@ -34,4 +34,6 @@ Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
 8. **`TRIDENT_MT5_MANUAL.md`:** Manual de instalación, configuración y ejecución del bot MT5 para TRIDENT 415.
 9. **`SCALP_SURFER_MANUAL.md`:** Manual institucional de la estrategia SCALP-SURFER SMC (Filtro 1H, Semáforo 15M, Sweeps y CHoCH en 1M con métricas validadas).
 10. **`MT5_BOT_MANUAL.md`:** Guía de operación, instalación y ejecución del bot MT5 de scalping en Windows y VPS.
-11. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.
+11. **`optimize_scalp.py`:** Optimizador cuantitativo multi-núcleo (Grid Search paralelo) para calibrar R:R, Lookback de barrida, tiempo de espera CHoCH y colchón ATR de SL, con generación de heatmaps y exportación a JSON.
+12. **`OPTIMIZER_MANUAL.md`:** Manual completo del optimizador de parámetros, interpretación de mapas de calor e integración directa con MT5.
+13. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.

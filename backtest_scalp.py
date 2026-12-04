@@ -90,7 +90,8 @@ def calculate_indicators(df_1m: pd.DataFrame, df_15m: pd.DataFrame, df_1h: pd.Da
     return df_1m, df_15m, df_1h
 
 
-def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0, risk_pct=0.01, rr=1.5, use_session_filter=True, use_1h_filter=True):
+def prepare_scalp_data(df_1m: pd.DataFrame) -> pd.DataFrame:
+    """Calcula indicadores multi-temporal (15M y 1H con shift de velas cerradas) y une en un único DataFrame."""
     df_15m = resample_tf_from_1m(df_1m, "15min")
     df_1h = resample_tf_from_1m(df_1m, "1h")
     df_1m, df_15m, df_1h = calculate_indicators(df_1m, df_15m, df_1h)
@@ -121,15 +122,34 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
         on="datetime",
         direction="backward"
     )
+    return merged
+
+
+def run_scalp_backtest(
+    df_or_merged: pd.DataFrame,
+    symbol: str,
+    initial_capital: float = 1000.0,
+    risk_pct: float = 0.01,
+    rr: float = 1.5,
+    lookback_swing: int = 30,
+    max_choch_wait: int = 8,
+    sl_atr_mult: float = 0.3,
+    cooldown_bars: int = 20,
+    use_session_filter: bool = True,
+    use_1h_filter: bool = True
+):
+    if "close_15m" in df_or_merged.columns and "close_1h" in df_or_merged.columns:
+        merged = df_or_merged
+    else:
+        merged = prepare_scalp_data(df_or_merged)
 
     trades = []
     capital = initial_capital
     active_trade = None
     last_trade_time = None
-    cooldown_bars = 20
 
-    LOOKBACK_SWING = 30  # Ventana de 30 velas (30 min) para mayor relevancia de liquidez
-    MAX_CHOCH_WAIT = 8   # Esperar hasta 8 velas tras el sweep
+    LOOKBACK_SWING = lookback_swing
+    MAX_CHOCH_WAIT = max_choch_wait
 
     pending_sweep = None
 
@@ -255,9 +275,9 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
                         pending_sweep["sweep_low"] = min(pending_sweep["sweep_low"], l)
                         if c > pending_sweep["target_high"]:
                             entry = c
-                            sl = pending_sweep["sweep_low"] - (0.4 * atr)
+                            sl = pending_sweep["sweep_low"] - (sl_atr_mult * atr)
                             risk_dist = entry - sl
-                            if risk_dist > (0.5 * atr):
+                            if risk_dist > (0.4 * atr):
                                 tp = entry + (risk_dist * rr)
                                 risk_cash = capital * risk_pct
                                 active_trade = {
@@ -277,9 +297,9 @@ def run_scalp_backtest(df_1m: pd.DataFrame, symbol: str, initial_capital=1000.0,
                         pending_sweep["sweep_high"] = max(pending_sweep["sweep_high"], h)
                         if c < pending_sweep["target_low"]:
                             entry = c
-                            sl = pending_sweep["sweep_high"] + (0.4 * atr)
+                            sl = pending_sweep["sweep_high"] + (sl_atr_mult * atr)
                             risk_dist = sl - entry
-                            if risk_dist > (0.5 * atr):
+                            if risk_dist > (0.4 * atr):
                                 tp = entry - (risk_dist * rr)
                                 risk_cash = capital * risk_pct
                                 active_trade = {
@@ -392,6 +412,10 @@ if __name__ == "__main__":
     parser.add_argument("--capital", type=float, default=1000.0)
     parser.add_argument("--risk", type=float, default=0.01)
     parser.add_argument("--rr", type=float, default=1.5)
+    parser.add_argument("--lookback-swing", type=int, default=30, help="Ventana de barrida (minutos/velas)")
+    parser.add_argument("--max-choch-wait", type=int, default=8, help="Máximo de velas para confirmar CHoCH")
+    parser.add_argument("--sl-atr-mult", type=float, default=0.3, help="Multiplicador ATR de holgura para SL")
+    parser.add_argument("--cooldown-bars", type=int, default=20, help="Velas de enfriamiento tras cerrar trade")
     parser.add_argument("--no-session-filter", action="store_true")
     parser.add_argument("--no-1h-filter", action="store_true", help="Desactivar filtro de tendencia de 1 Hora")
     args = parser.parse_args()
@@ -405,6 +429,10 @@ if __name__ == "__main__":
             initial_capital=args.capital,
             risk_pct=args.risk,
             rr=args.rr,
+            lookback_swing=args.lookback_swing,
+            max_choch_wait=args.max_choch_wait,
+            sl_atr_mult=args.sl_atr_mult,
+            cooldown_bars=args.cooldown_bars,
             use_session_filter=not args.no_session_filter,
             use_1h_filter=not args.no_1h_filter
         )

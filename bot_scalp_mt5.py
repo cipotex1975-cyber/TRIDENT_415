@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import sys
 import time
@@ -36,6 +37,36 @@ COOLDOWN_MINUTES = 15
 
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
+
+def load_symbol_config(symbol: str) -> dict:
+    """Carga configuración optimizada desde config_scalp_<SYMBOL>.json si existe, o devuelve valores por defecto."""
+    sym_clean = symbol.replace("/", "").replace(".", "").upper()
+    config_file = f"config_scalp_{sym_clean}.json"
+    defaults = {
+        "rr_ratio": RR_RATIO,
+        "lookback_swing": LOOKBACK_SWING,
+        "max_choch_wait": MAX_CHOCH_WAIT,
+        "sl_atr_mult": 0.3,
+        "cooldown_minutes": COOLDOWN_MINUTES,
+    }
+    if os.path.exists(config_file):
+        try:
+            with open(config_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                params = data.get("parameters", {})
+                loaded = {
+                    "rr_ratio": float(params.get("rr_ratio", defaults["rr_ratio"])),
+                    "lookback_swing": int(params.get("lookback_swing", defaults["lookback_swing"])),
+                    "max_choch_wait": int(params.get("max_choch_wait", defaults["max_choch_wait"])),
+                    "sl_atr_mult": float(params.get("sl_atr_mult", defaults["sl_atr_mult"])),
+                    "cooldown_minutes": int(params.get("cooldown_minutes", defaults["cooldown_minutes"])),
+                }
+                print(f"[Config] ✓ {symbol}: Cargada configuración optimizada desde {config_file} (R:R 1:{loaded['rr_ratio']} | Lookback: {loaded['lookback_swing']}m | CHoCH: {loaded['max_choch_wait']} | SL Buf: {loaded['sl_atr_mult']})")
+                return loaded
+        except Exception as e:
+            print(f"[Config] Error leyendo {config_file}: {e}. Usando valores por defecto.")
+    return defaults
 
 
 def send_telegram(msg: str):
@@ -170,13 +201,21 @@ def execute_market_order(symbol: str, order_type: str, sl: float, tp: float, ris
 def analyze_symbol(symbol: str, state: dict):
     """Analiza la tendencia 15M y el Sweep + CHoCH en 1M."""
     if symbol not in state:
+        cfg = load_symbol_config(symbol)
         state[symbol] = {
+            "config": cfg,
             "pending_sweep": None,
             "last_trade_time": None,
             "last_processed_1m": None,
         }
 
     sym_state = state[symbol]
+    cfg = sym_state["config"]
+    lookback_swing = cfg["lookback_swing"]
+    max_choch_wait = cfg["max_choch_wait"]
+    sl_atr_mult = cfg["sl_atr_mult"]
+    rr_ratio = cfg["rr_ratio"]
+    cooldown_min = cfg["cooldown_minutes"]
 
     # Verificar si ya hay una posición abierta con este magic number
     positions = mt5.positions_get(symbol=symbol)
@@ -188,7 +227,7 @@ def analyze_symbol(symbol: str, state: dict):
 
     # Comprobar cooldown
     if sym_state["last_trade_time"]:
-        if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (COOLDOWN_MINUTES * 60):
+        if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (cooldown_min * 60):
             return
 
     # 1. Obtener velas 15M para el Semáforo de Tendencia (Vela CERRADA confirmada iloc[-2])
@@ -230,7 +269,7 @@ def analyze_symbol(symbol: str, state: dict):
 
     # 2. Obtener velas 1M para el gatillo
     df_1m = get_rates_df(symbol, mt5.TIMEFRAME_M1, 100)
-    if df_1m.empty or len(df_1m) < (LOOKBACK_SWING + 15):
+    if df_1m.empty or len(df_1m) < (lookback_swing + 15):
         return
 
     # Usar la última vela cerrada (penúltima fila del dataframe)
@@ -256,7 +295,7 @@ def analyze_symbol(symbol: str, state: dict):
     l = last_candle["low"]
 
     # Ventana previa para identificar máximos y mínimos de liquidez
-    prev_window = df_1m.iloc[-2 - LOOKBACK_SWING : -2]
+    prev_window = df_1m.iloc[-2 - lookback_swing : -2]
     recent_low = prev_window["low"].min()
     recent_high = prev_window["high"].max()
 
@@ -290,7 +329,7 @@ def analyze_symbol(symbol: str, state: dict):
     # PASO 2: Confirmar CHoCH (Quiebre de Estructura)
     if pending:
         pending["bars_count"] += 1
-        if pending["bars_count"] > MAX_CHOCH_WAIT:
+        if pending["bars_count"] > max_choch_wait:
             sym_state["pending_sweep"] = None  # Caducó
             return
 
@@ -299,10 +338,10 @@ def analyze_symbol(symbol: str, state: dict):
             if c > pending["target_high"]:
                 # ¡CONFIRMADO CHoCH ALCISTA!
                 entry = c
-                sl = pending["sweep_low"] - (0.3 * atr)
+                sl = pending["sweep_low"] - (sl_atr_mult * atr)
                 risk_dist = entry - sl
                 if risk_dist > (0.4 * atr):
-                    tp = entry + (risk_dist * RR_RATIO)
+                    tp = entry + (risk_dist * rr_ratio)
                     if execute_market_order(symbol, "BUY", sl, tp, risk_dist):
                         sym_state["last_trade_time"] = datetime.now()
                     sym_state["pending_sweep"] = None
@@ -312,10 +351,10 @@ def analyze_symbol(symbol: str, state: dict):
             if c < pending["target_low"]:
                 # ¡CONFIRMADO CHoCH BAJISTA!
                 entry = c
-                sl = pending["sweep_high"] + (0.3 * atr)
+                sl = pending["sweep_high"] + (sl_atr_mult * atr)
                 risk_dist = sl - entry
                 if risk_dist > (0.4 * atr):
-                    tp = entry - (risk_dist * RR_RATIO)
+                    tp = entry - (risk_dist * rr_ratio)
                     if execute_market_order(symbol, "SELL", sl, tp, risk_dist):
                         sym_state["last_trade_time"] = datetime.now()
                     sym_state["pending_sweep"] = None

@@ -1,7 +1,26 @@
-requests>=2.31.0
+# ==============================================================================
+# TRIDENT 415 & SCALP-SURFER SMC — DEPENDENCIAS GLOBALES DEL PROYECTO
+# ==============================================================================
+
+# --- Procesamiento Numérico y Análisis de Datos ---
 pandas>=2.0.0
 numpy>=1.24.0
-python-dotenv>=1.0.0
+
+# --- Visualización y Gráficos (Alertas Telegram y Curvas de Equidad) ---
 matplotlib>=3.8.0
+
+# --- Conectividad HTTP y Notificaciones Telegram / Render Web Service ---
+requests>=2.31.0
+python-dotenv>=1.0.0
+
+# --- Descarga de Datos de Mercado (Modelos Swing e Intradía) ---
+# Modelo TRIDENT 415 (yfinance para datos 4H, 15M, 5M)
 yfinance>=0.2.40
-dukascopy-python
+
+# Motor de Descargas de Dukascopy (Datos históricos 1M, 5M, 15M, 1H, 4H)
+dukascopy-python>=0.1.0
+
+# --- Ejecución Algorítmica en MetaTrader 5 ---
+# Solo se instala en Windows (requiere terminal MT5 de escritorio).
+# En Linux (Render/Codespaces) se omite automáticamente gracias a sys_platform.
+MetaTrader5>=5.0.45; sys_platform == 'win32'

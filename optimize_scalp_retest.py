@@ -528,7 +528,7 @@ def main():
     parser.add_argument("--csv", type=str, required=True, help="Ruta al CSV histórico de 1 minuto")
     parser.add_argument("--symbol", type=str, default="EUR/USD", help="Símbolo a optimizar")
     parser.add_argument("--capital", type=float, default=1000.0, help="Capital inicial para la prueba")
-    parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (0.01 = 1%)")
+    parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (ej. 0.01 para 1 por ciento)")
     parser.add_argument("--workers", type=int, default=None, help="Número de hilos/núcleos CPU (por defecto todos)")
     parser.add_argument("--quick", action="store_true", help="Búsqueda rápida reducida (menos puntos de grid)")
     parser.add_argument("--no-session-filter", action="store_true", help="Desactivar filtro de sesiones Londres/NY")

@@ -35,11 +35,12 @@ _global_risk = None
 _global_use_session = None
 _global_use_1h = None
 _global_use_news = None
+_global_market = None
 
 
-def init_worker(merged_df, symbol, capital, risk, use_session, use_1h, use_news=True):
+def init_worker(merged_df, symbol, capital, risk, use_session, use_1h, use_news=True, market="forex"):
     """Inicializa la memoria compartida de cada proceso trabajador."""
-    global _global_merged, _global_symbol, _global_capital, _global_risk, _global_use_session, _global_use_1h, _global_use_news
+    global _global_merged, _global_symbol, _global_capital, _global_risk, _global_use_session, _global_use_1h, _global_use_news, _global_market
     _global_merged = merged_df
     _global_symbol = symbol
     _global_capital = capital
@@ -47,6 +48,7 @@ def init_worker(merged_df, symbol, capital, risk, use_session, use_1h, use_news=
     _global_use_session = use_session
     _global_use_1h = use_1h
     _global_use_news = use_news
+    _global_market = market
 
 
 def evaluate_combination(params):
@@ -68,6 +70,7 @@ def evaluate_combination(params):
         use_session_filter=_global_use_session,
         use_1h_filter=_global_use_1h,
         use_news_filter=_global_use_news,
+        market=_global_market,
     )
 
     total_trades = len(df_trades)
@@ -544,6 +547,7 @@ def main():
     parser.add_argument("--no-session-filter", action="store_true", help="Desactivar filtro de sesiones Londres/NY")
     parser.add_argument("--no-1h-filter", action="store_true", help="Desactivar filtro de protección 1H")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro histórico de noticias de alto impacto (NFP, CPI)")
+    parser.add_argument("--market", type=str, default="forex", choices=["forex", "metals", "us_indices", "eu_indices"], help="Mercado: forex/metals (Londres+NY), us_indices (Wall St), eu_indices (Europa)")
     parser.add_argument("--output-dir", type=str, default="reports", help="Carpeta para guardar gráficos y reportes")
     args = parser.parse_args()
 
@@ -559,6 +563,7 @@ def main():
     print(f"Capital Inicial  : ${args.capital:,.2f}")
     print(f"Riesgo por trade : {args.risk * 100:.1f}%")
     print(f"Sesiones Londres/NY: {'No' if args.no_session_filter else 'Sí'}")
+    print(f"Mercado Objetivo : {args.market.upper()}")
     print(f"Filtro Macro 1H  : {'No' if args.no_1h_filter else 'Sí'}")
     print(f"Filtro Noticias  : {'No' if args.no_news_filter else 'Sí (Protección NFP / CPI)'}")
     print("=" * 70)
@@ -611,7 +616,7 @@ def main():
     with multiprocessing.Pool(
         processes=cpu_cores,
         initializer=init_worker,
-        initargs=(merged_data, args.symbol, args.capital, args.risk, not args.no_session_filter, not args.no_1h_filter, not args.no_news_filter)
+        initargs=(merged_data, args.symbol, args.capital, args.risk, not args.no_session_filter, not args.no_1h_filter, not args.no_news_filter, args.market)
     ) as pool:
         results = pool.map(evaluate_combination, grid)
 

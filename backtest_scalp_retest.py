@@ -37,7 +37,8 @@ def run_retest_backtest(
     cooldown_bars: int = 20,
     use_session_filter: bool = True,
     use_1h_filter: bool = True,
-    use_news_filter: bool = True
+    use_news_filter: bool = True,
+    market: str = "forex"
 ):
     if "close_15m" in df_or_merged.columns and "close_1h" in df_or_merged.columns:
         merged = df_or_merged
@@ -254,7 +255,7 @@ def run_retest_backtest(
             if last_trade_time and (i - last_trade_time < cooldown_bars):
                 continue
 
-            if use_session_filter and not in_scalp_session(dt):
+            if use_session_filter and not in_scalp_session(dt, market=market):
                 pending_sweep = None
                 continue
 
@@ -469,6 +470,7 @@ if __name__ == "__main__":
     parser.add_argument("--max-pullback-wait", type=int, default=8, help="Máximo de velas para esperar que toque la orden límite")
     parser.add_argument("--sl-atr-mult", type=float, default=0.3, help="Multiplicador ATR de holgura para SL")
     parser.add_argument("--cooldown-bars", type=int, default=20, help="Velas de enfriamiento tras cerrar trade")
+    parser.add_argument("--market", type=str, default="forex", choices=["forex", "metals", "us_indices", "eu_indices"], help="Mercado: forex/metals (Londres+NY), us_indices (Wall St), eu_indices (Europa)")
     parser.add_argument("--no-session-filter", action="store_true")
     parser.add_argument("--no-1h-filter", action="store_true")
     args = parser.parse_args()
@@ -489,7 +491,8 @@ if __name__ == "__main__":
             sl_atr_mult=args.sl_atr_mult,
             cooldown_bars=args.cooldown_bars,
             use_session_filter=not args.no_session_filter,
-            use_1h_filter=not args.no_1h_filter
+            use_1h_filter=not args.no_1h_filter,
+            market=args.market
         )
         print_report(df_trades, args.capital, final_cap, args.symbol, args.risk, args.rr)
     else:

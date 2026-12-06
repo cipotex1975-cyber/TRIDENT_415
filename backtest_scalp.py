@@ -7,16 +7,36 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
 
-# Sesiones de alta liquidez Londres y Nueva York (GMT-6)
-SESSIONS_GMT6 = [
-    (dtime(1, 30), dtime(4, 30)),
-    (dtime(6, 30), dtime(11, 30)),
+# Sesiones de alta liquidez según el mercado (GMT-6 El Salvador / Central Time)
+# 1. Forex y Metales (Oro / XAUUSD): Londres + Nueva York
+SESSIONS_FOREX_GMT6 = [
+    (dtime(1, 30), dtime(4, 30)),   # Londres
+    (dtime(6, 30), dtime(11, 30)),  # Nueva York
 ]
 
+# 2. Índices USA (Nasdaq 100 / S&P 500): Exclusivo Wall Street
+SESSIONS_US_INDICES_GMT6 = [
+    (dtime(7, 30), dtime(13, 30)),  # Campana Nueva York
+]
 
-def in_scalp_session(dt: datetime) -> bool:
+# 3. Índices Europa (DAX 40): Exclusivo Frankfurt / Londres
+SESSIONS_EU_INDICES_GMT6 = [
+    (dtime(1, 0), dtime(5, 0)),     # Campana Europea
+]
+
+# Mapeo general
+MARKET_SESSIONS = {
+    "forex": SESSIONS_FOREX_GMT6,
+    "metals": SESSIONS_FOREX_GMT6,
+    "us_indices": SESSIONS_US_INDICES_GMT6,
+    "eu_indices": SESSIONS_EU_INDICES_GMT6,
+}
+
+
+def in_scalp_session(dt: datetime, market: str = "forex") -> bool:
     t = dt.time()
-    for s_start, s_end in SESSIONS_GMT6:
+    sessions = MARKET_SESSIONS.get(market.lower(), SESSIONS_FOREX_GMT6)
+    for s_start, s_end in sessions:
         if s_start <= t <= s_end:
             return True
     return False

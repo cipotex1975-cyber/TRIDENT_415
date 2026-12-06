@@ -61,4 +61,8 @@ python bot_trident_mt5.py --symbols GOLD USDCHF USDJPY AUDUSD USDCAD --force
 3. **Gestión de Riesgo Integrada:**
    - Stop Loss calculado con el buffer ATR 0.8 sobre el rechazo de la mecha de 15M.
    - Take Profit fijado en ratio **1:2.0**.
+4. **Protección Macro contra Noticias y Spreads:**
+   - **Filtro de Noticias de Alto Impacto:** Se pausa automáticamente ante NFP, CPI, FOMC y declaraciones de bancos centrales.
+   - **Filtro de Spread:** Bloquea entradas si el spread en MT5 se amplía de forma anómala durante publicaciones económicas.
+   - Se puede desactivar con la bandera `--no-news-filter` si se desea operar sin restricciones.
    - Lotaje calculado automáticamente según tu balance real para arriesgar el 1% (`RISK_PCT`).

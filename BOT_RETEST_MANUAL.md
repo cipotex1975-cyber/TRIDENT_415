@@ -130,4 +130,9 @@ Si el archivo no existe en la carpeta, el bot recurre inmediatamente a los valor
 * **Cálculo de Lote Automático:** El bot consulta `symbol_info` en MT5 (tamaño del contrato, tick size y tick value) y ajusta los lotes para que el Stop Loss equivalga exactamente al porcentaje de riesgo configurado sobre tu balance.
 * **Lote Mínimo y Redondeo:** Respeta los límites `volume_min`, `volume_max` y `volume_step` del broker.
 * **Filtro Anti-Colapso Macro 1H:** No busca compras si el cierre de 1H está por debajo de EMA 20 y EMA 50; no busca ventas si está por encima.
+* **Filtro de Noticias de Alto Impacto (NFP, CPI, FOMC):** Integra el módulo `news_filter.py` con calendario online y reglas estructurales:
+  - Pausa la operativa 30 minutos antes y después de eventos de impacto Rojo.
+  - Bloqueo total los viernes de NFP (07:00 AM a 08:30 AM GMT-6) y ventana matutina de datos USA (07:20 a 07:50 AM).
+  - Cancela preventivamente órdenes límite pendientes si se avecina un evento de alto impacto.
+* **Filtro de Spread Dinámico MT5:** Bloquea entradas si el spread se ensancha por encima del límite tolerable (35 puntos en Oro, 20 en EURUSD, 22 en USDJPY).
 * **Anti-Repintado:** Todas las detecciones estructurales (1H, 15M y 1M) se evalúan sobre la vela cerrada previa (`iloc[-2]`), impidiendo señales erráticas de mechas vivas.

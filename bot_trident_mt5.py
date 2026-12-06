@@ -23,6 +23,8 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from news_filter import EconomicCalendar, is_spread_acceptable
+
 load_dotenv()
 
 # MetaTrader 5 import con manejo de error amigable
@@ -399,6 +401,29 @@ def analyze_symbol(symbol: str, state: dict):
         if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (COOLDOWN_MINUTES * 60):
             return
 
+    # 0. Filtro de Noticias de Alto Impacto (NFP, CPI, FOMC, etc.)
+    if economic_cal:
+        is_news_blocked, news_reason = economic_cal.is_news_blackout(symbol, datetime.now(timezone.utc))
+        if is_news_blocked:
+            now_ts = time.time()
+            if now_ts - sym_state.get("last_news_warn_time", 0) > 900:
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] ⏸️ {symbol}: Operativa en pausa por Noticias de Alto Impacto -> {news_reason}")
+                sym_state["last_news_warn_time"] = now_ts
+            return
+
+    # 0.1 Filtro de Spread Dinámico MT5
+    if mt5:
+        sym_info = mt5.symbol_info(symbol)
+        if sym_info is not None and sym_info.visible:
+            current_spread = sym_info.spread
+            spread_ok, curr_s, max_s = is_spread_acceptable(symbol, current_spread)
+            if not spread_ok:
+                now_ts = time.time()
+                if now_ts - sym_state.get("last_spread_warn_time", 0) > 300:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⚠️ {symbol}: Spread excesivo ({curr_s} pts > máx {max_s} pts). Entrada bloqueada.")
+                sym_state["last_spread_warn_time"] = now_ts
+                return
+
     # 1. Macro 4H: Zonas S/R y Tendencia EMA 50 (refrescar cada 30 min)
     if time.time() - sym_state["last_4h_fetch"] >= 1800 or not sym_state["res_zones"]:
         df4h = get_rates_df(symbol, mt5.TIMEFRAME_H4, 120)
@@ -497,7 +522,14 @@ def main():
     parser = argparse.ArgumentParser(description="Bot TRIDENT 415 MT5 Auto-Execution (4H -> 15M -> 5M)")
     parser.add_argument("--symbols", nargs="+", default=["XAUUSD", "USDCHF", "USDJPY", "AUDUSD", "USDCAD"], help="Lista de símbolos MT5")
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de horarios Londres/NY")
+    parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
     args = parser.parse_args()
+
+    global economic_cal
+    economic_cal = None
+    if not args.no_news_filter:
+        economic_cal = EconomicCalendar()
+        economic_cal.fetch_calendar()
 
     if mt5 is None:
         print("Error: La librería MetaTrader5 no está instalada.")
@@ -529,6 +561,7 @@ def main():
     print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
     print(f"Ratio R:R        : 1:{RR_RATIO:.1f}")
     print(f"Magic Number     : {MAGIC_NUMBER}")
+    print(f"Filtro Noticias  : {'Desactivado (--no-news-filter)' if args.no_news_filter else 'Activo (NFP, CPI, FOMC + Spread Dinámico)'}")
     print("Horario activo   : Londres (01:00-05:00) y NY (06:30-15:00 GMT-6)")
     print("==================================================\n")
 

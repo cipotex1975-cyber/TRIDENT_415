@@ -20,6 +20,7 @@ from backtest_scalp import (
     calculate_indicators,
     prepare_scalp_data
 )
+from news_filter import is_first_friday
 
 
 def run_retest_backtest(
@@ -35,7 +36,8 @@ def run_retest_backtest(
     sl_atr_mult: float = 0.3,
     cooldown_bars: int = 20,
     use_session_filter: bool = True,
-    use_1h_filter: bool = True
+    use_1h_filter: bool = True,
+    use_news_filter: bool = True
 ):
     if "close_15m" in df_or_merged.columns and "close_1h" in df_or_merged.columns:
         merged = df_or_merged
@@ -255,6 +257,19 @@ def run_retest_backtest(
             if use_session_filter and not in_scalp_session(dt):
                 pending_sweep = None
                 continue
+
+            # Filtro Histórico de Noticias de Alto Impacto (NFP + CPI + FOMC)
+            if use_news_filter:
+                # dt en los datos históricos viene en hora local o UTC
+                t_trade = dt.time()
+                # 1. NFP primer viernes del mes: 07:00 a 08:30 (o equivalente de apertura NY)
+                if is_first_friday(dt) and (dtime(7, 0) <= t_trade <= dtime(8, 30) or dtime(13, 0) <= t_trade <= dtime(14, 30)):
+                    pending_sweep = None
+                    continue
+                # 2. Ventana de datos USA de las 07:20 a 07:50 (o 13:20 a 13:50 UTC)
+                if (dtime(7, 20) <= t_trade <= dtime(7, 50)) or (dtime(13, 20) <= t_trade <= dtime(13, 50)):
+                    pending_sweep = None
+                    continue
 
             c15 = row["close_15m"]
             ema50_15 = row["ema50_15m"]

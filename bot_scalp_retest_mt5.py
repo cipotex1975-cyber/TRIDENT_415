@@ -21,6 +21,8 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from news_filter import EconomicCalendar, is_spread_acceptable
+
 load_dotenv()
 
 try:
@@ -387,6 +389,46 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
         if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (cfg["cooldown_minutes"] * 60):
             return
 
+    # 0. Filtro de Noticias de Alto Impacto (NFP, CPI, FOMC, etc.)
+    if economic_cal:
+        is_news_blocked, news_reason = economic_cal.is_news_blackout(symbol, datetime.now(timezone.utc))
+        if is_news_blocked:
+            # Si había orden pendiente antes de la noticia, cancelarla preventivamente
+            if sym_state.get("active_limit_order"):
+                order_ticket = sym_state["active_limit_order"]["ticket"]
+                cancel_req = {
+                    "action": mt5.TRADE_ACTION_REMOVE,
+                    "order": order_ticket,
+                    "comment": "Cancelada por protección de noticias de Alto Impacto",
+                }
+                res = mt5.order_send(cancel_req)
+                if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⚠️ Orden #{order_ticket} en {symbol} cancelada preventivamente ante noticia: {news_reason}")
+                    send_telegram(f"⚠️ <b>Orden límite en {symbol} cancelada</b> preventivamente ante evento macro:\n<i>{news_reason}</i>")
+                sym_state["active_limit_order"] = None
+
+            if sym_state.get("pending_sweep"):
+                sym_state["pending_sweep"] = None
+
+            now_ts = time.time()
+            if now_ts - sym_state.get("last_news_warn_time", 0) > 900:
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] ⏸️ {symbol}: Operativa en pausa por Noticias de Alto Impacto -> {news_reason}")
+                sym_state["last_news_warn_time"] = now_ts
+            return
+
+    # 0.1 Filtro de Spread Dinámico MT5
+    if mt5:
+        sym_info = mt5.symbol_info(symbol)
+        if sym_info is not None and sym_info.visible:
+            current_spread = sym_info.spread
+            spread_ok, curr_s, max_s = is_spread_acceptable(symbol, current_spread)
+            if not spread_ok:
+                now_ts = time.time()
+                if now_ts - sym_state.get("last_spread_warn_time", 0) > 300:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⚠️ {symbol}: Spread excesivo ({curr_s} pts > máx {max_s} pts). Entrada bloqueada.")
+                sym_state["last_spread_warn_time"] = now_ts
+                return
+
     # 1. Semáforo Intermedio 15M (Vela cerrada confirmada iloc[-2])
     df_15m = get_rates_df(symbol, mt5.TIMEFRAME_M15, 250) if mt5 else pd.DataFrame()
     if df_15m.empty or len(df_15m) < 200:
@@ -534,9 +576,16 @@ def main():
     parser.add_argument("--risk", type=float, default=RISK_PCT, help="Riesgo porcentual por trade (ej. 0.01 para 1 por ciento)")
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de sesiones de horario Londres/NY")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin enviar órdenes reales a MT5")
+    parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
     args = parser.parse_args()
 
     RISK_PCT = args.risk
+
+    global economic_cal
+    economic_cal = None
+    if not args.no_news_filter:
+        economic_cal = EconomicCalendar()
+        economic_cal.fetch_calendar()
 
     print("=" * 65)
     print("   SCALP-SURFER SMC — BOT MT5 RETESTEO POST-CHOCH (LÍMITE)")
@@ -564,6 +613,7 @@ def main():
     print(f"Símbolos activos : {', '.join(args.symbols)}")
     print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
     print(f"Modo de orden    : Límite con Descuento (Pullback Fibo)")
+    print(f"Filtro Noticias  : {'Desactivado (--no-news-filter)' if args.no_news_filter else 'Activo (NFP, CPI, FOMC, Tasas + Spread Dinámico)'}")
     print(f"Dry-Run          : {'Sí (Simulación)' if args.dry_run else 'No (Órdenes reales)'}")
     print(f"Filtro Sesiones  : {'Desactivado (--force)' if args.force else 'Activo (Londres / NY)'}")
     print("=" * 65 + "\n")

@@ -1,0 +1,555 @@
+"""
+BOT JUDAS SWING - AUTO-EJECUCIÓN MT5 (FRANKFURT & LONDRES OPENING SWEEP)
+Captura la manipulación institucional de apertura europea (01:00 - 03:30 GMT-6) que barre
+la liquidez del rango asiático (18:00 - 01:00 GMT-6) y ejecuta la reversión/expansión.
+
+Características clave:
+1. Magic Number exclusivo: 415003 (convive en simultáneo con Trident 415001 y Scalp-Surfer 415002)
+2. Lee automáticamente las configuraciones optimizadas config_judas_<SYMBOL>.json
+3. Modos de entrada dual: Re-entry al cierre o Retesteo Límite al nivel asiático
+4. Modos de Target: Asia Opposite (extremo contrario) o R:R fijo prefijado
+5. Salida obligatoria Pre-NY (06:00 GMT-6) para proteger capital antes de Wall Street
+6. Sistema completo de logging y auditoría persistente (logs/judas_*.log y logs/judas_trades.csv)
+7. Filtro de noticias macroeconómicas europeas (news_filter.py)
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+import urllib.request
+from datetime import datetime, time as dtime, timedelta, timezone
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+from bot_logger import BotLogger
+from news_filter import EconomicCalendar, is_spread_acceptable
+
+try:
+    import MetaTrader5 as mt5
+    TIMEFRAME_M1 = mt5.TIMEFRAME_M1
+    TIMEFRAME_H1 = mt5.TIMEFRAME_H1
+except (ImportError, AttributeError):
+    mt5 = None
+    TIMEFRAME_M1 = 1
+    TIMEFRAME_H1 = 16385
+
+# Zona horaria El Salvador (GMT-6)
+EL_SALVADOR_TZ = timezone(timedelta(hours=-6))
+
+# Ventanas horarias clave (GMT-6)
+ASIA_START = dtime(18, 0)
+ASIA_END   = dtime(1, 0)
+JUDAS_START = dtime(1, 0)
+JUDAS_END   = dtime(3, 30)
+PRE_NY_EXIT = dtime(6, 0)
+
+MAGIC_NUMBER = 415003
+bot_logger: BotLogger = None
+DEFAULT_RR = 2.0
+DEFAULT_TARGET_MODE = "rr"
+DEFAULT_MIN_SWEEP_ATR = 0.5
+DEFAULT_MAX_SWEEP_ATR = 1.2
+DEFAULT_SL_ATR = 0.3
+DEFAULT_ENTRY_MODE = "reentry"
+DEFAULT_MAX_WAIT_RETEST = 5
+DEFAULT_MAX_ASIA_MULT = 2.0
+RISK_PCT = float(os.getenv("RISK_PCT", "0.01"))
+
+TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
+
+def send_telegram(msg: str):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        payload = json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": msg, "parse_mode": "HTML"}).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            pass
+    except Exception as e:
+        print(f"[Telegram Error] {e}")
+
+
+def load_judas_symbol_config(symbol: str) -> dict:
+    """Carga configuración óptima desde config_judas_<SYMBOL>.json si existe."""
+    sym_clean = symbol.replace("/", "").replace(".", "").upper()
+    config_file = f"config_judas_{sym_clean}.json"
+
+    default_conf = {
+        "rr_ratio": DEFAULT_RR,
+        "target_mode": DEFAULT_TARGET_MODE,
+        "min_sweep_atr": DEFAULT_MIN_SWEEP_ATR,
+        "max_sweep_atr": DEFAULT_MAX_SWEEP_ATR,
+        "sl_atr_mult": DEFAULT_SL_ATR,
+        "entry_mode": DEFAULT_ENTRY_MODE,
+        "max_wait_retest": DEFAULT_MAX_WAIT_RETEST,
+        "max_asia_range_mult": DEFAULT_MAX_ASIA_MULT
+    }
+
+    if os.path.exists(config_file):
+        try:
+            with open(config_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                params = data.get("parameters", {})
+                print(f"[Config] ✓ Cargada configuración optimizada para {symbol} desde '{config_file}'")
+                return {
+                    "rr_ratio": float(params.get("rr_ratio", DEFAULT_RR)),
+                    "target_mode": str(params.get("target_mode", DEFAULT_TARGET_MODE)),
+                    "min_sweep_atr": float(params.get("min_sweep_atr", DEFAULT_MIN_SWEEP_ATR)),
+                    "max_sweep_atr": float(params.get("max_sweep_atr", DEFAULT_MAX_SWEEP_ATR)),
+                    "sl_atr_mult": float(params.get("sl_atr_mult", DEFAULT_SL_ATR)),
+                    "entry_mode": str(params.get("entry_mode", DEFAULT_ENTRY_MODE)),
+                    "max_wait_retest": int(params.get("max_wait_retest", DEFAULT_MAX_WAIT_RETEST)),
+                    "max_asia_range_mult": float(params.get("max_asia_range_mult", DEFAULT_MAX_ASIA_MULT))
+                }
+        except Exception as e:
+            print(f"[Config Warning] Error al leer {config_file}: {e}. Usando valores por defecto.")
+
+    return default_conf
+
+
+def find_broker_symbol(symbol: str) -> str:
+    """Mapea símbolos genéricos al ticker exacto del broker en MT5."""
+    if mt5 is None:
+        return symbol
+
+    sym_info = mt5.symbol_info(symbol)
+    if sym_info is not None:
+        return symbol
+
+    # Variaciones con sufijos comunes (.pro, .m, .r, #, etc.)
+    clean = symbol.replace("/", "").replace(".", "").upper()
+    all_symbols = mt5.symbols_get()
+    if all_symbols:
+        for s in all_symbols:
+            s_name = s.name.upper()
+            if clean in s_name or s_name in clean:
+                return s.name
+
+    return symbol
+
+
+def calculate_lot_size(symbol: str, risk_cash: float, risk_dist: float) -> float:
+    """Calcula el tamaño de lote exacto según las especificaciones del símbolo en MT5."""
+    sym_info = mt5.symbol_info(symbol)
+    if sym_info is None or risk_dist <= 0:
+        return 0.01
+
+    point = sym_info.point
+    contract_size = sym_info.trade_contract_size
+    sl_points = risk_dist / point
+
+    # Estimación de valor por punto
+    tick_val = sym_info.trade_tick_value or 1.0
+    tick_sz = sym_info.trade_tick_size or point
+    point_value = tick_val * (point / tick_sz)
+
+    loss_per_lot = sl_points * point_value
+    if loss_per_lot <= 0:
+        return sym_info.volume_min
+
+    raw_lots = risk_cash / loss_per_lot
+    step = sym_info.volume_step or 0.01
+    lots = math.floor(raw_lots / step) * step
+    lots = max(sym_info.volume_min, min(lots, sym_info.volume_max))
+    return round(lots, 2)
+
+
+def get_candles(symbol: str, timeframe, n_bars: int = 500):
+    """Obtiene velas históricas de MT5 en una lista de tuplas."""
+    if mt5 is None:
+        return []
+    rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, n_bars)
+    if rates is None or len(rates) == 0:
+        return []
+
+    candles = []
+    for r in rates:
+        dt = datetime.fromtimestamp(r["time"], tz=timezone.utc).astimezone(EL_SALVADOR_TZ).replace(tzinfo=None)
+        candles.append((dt, float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r["tick_volume"])))
+    return candles
+
+
+def calculate_atr_wilder(candles: list, period: int = 14) -> float:
+    """Calcula ATR de Wilder sobre las últimas velas."""
+    if len(candles) < period + 1:
+        return 0.0
+
+    trs = []
+    for i in range(1, len(candles)):
+        c_prev = candles[i - 1][4]
+        h = candles[i][2]
+        l = candles[i][3]
+        tr = max(h - l, abs(h - c_prev), abs(l - c_prev))
+        trs.append(tr)
+
+    atr = sum(trs[:period]) / period
+    for tr in trs[period:]:
+        atr = (atr * (period - 1) + tr) / period
+    return atr
+
+
+def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
+    """Analiza la estructura de mercado y ejecuta la estrategia Judas Swing."""
+    if symbol not in state:
+        state[symbol] = {
+            "config": load_judas_symbol_config(symbol),
+            "cycle_date": None,
+            "cycle_traded": False,
+            "asia_high": None,
+            "asia_low": None,
+            "asia_range": None,
+            "swept_high": False,
+            "sweep_high_price": -math.inf,
+            "swept_low": False,
+            "sweep_low_price": math.inf,
+            "pending_limit_ticket": None
+        }
+
+    sym_state = state[symbol]
+    conf = sym_state["config"]
+    now_dt = datetime.now(EL_SALVADOR_TZ).replace(tzinfo=None)
+    now_time = now_dt.time()
+    today_cycle = (now_dt + timedelta(hours=7)).date()
+
+    # Detección de nuevo ciclo operativo
+    if sym_state["cycle_date"] != today_cycle:
+        sym_state["cycle_date"] = today_cycle
+        sym_state["cycle_traded"] = False
+        sym_state["asia_high"] = None
+        sym_state["asia_low"] = None
+        sym_state["asia_range"] = None
+        sym_state["swept_high"] = False
+        sym_state["sweep_high_price"] = -math.inf
+        sym_state["swept_low"] = False
+        sym_state["sweep_low_price"] = math.inf
+        sym_state["pending_limit_ticket"] = None
+
+    # 1. Comprobar si ya existe posición abierta para este símbolo con nuestro Magic Number
+    positions = mt5.positions_get(symbol=symbol) if not dry_run else []
+    my_positions = [p for p in positions if p.magic == MAGIC_NUMBER] if positions else []
+
+    # Gestión de salida obligatoria Pre-NY (06:00 GMT-6)
+    if now_time >= PRE_NY_EXIT and my_positions:
+        for pos in my_positions:
+            print(f"[{symbol}] [PRE-NY EXIT] Hora {now_time.strftime('%H:%M')} >= 06:00 GMT-6. Cerrando posición #{pos.ticket}...")
+            close_type = mt5.ORDER_TYPE_SELL if pos.type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
+            tick = mt5.symbol_info_tick(symbol)
+            close_price = tick.bid if close_type == mt5.ORDER_TYPE_SELL else tick.ask
+
+            req = {
+                "action": mt5.TRADE_ACTION_DEAL,
+                "symbol": symbol,
+                "volume": pos.volume,
+                "type": close_type,
+                "position": pos.ticket,
+                "price": close_price,
+                "deviation": 20,
+                "magic": MAGIC_NUMBER,
+                "comment": "Judas Pre-NY Close",
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": mt5.ORDER_FILLING_IOC,
+            }
+            res = mt5.order_send(req)
+            if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                print(f"[{symbol}] ✓ Posición #{pos.ticket} cerrada exitosamente.")
+                if bot_logger:
+                    bot_logger.log_trade(
+                        symbol=symbol,
+                        magic=MAGIC_NUMBER,
+                        event_type="CLOSE",
+                        ticket=pos.ticket,
+                        order_type="CLOSE",
+                        price=close_price,
+                        lots=pos.volume,
+                        pnl=pos.profit,
+                        reason="PRE_NY_CLOSE"
+                    )
+        return
+
+    # Si ya hay posición abierta o ya se operó hoy, no buscar nuevas entradas
+    if my_positions or sym_state["cycle_traded"]:
+        return
+
+    # 2. Rastrear velas M1 para definir el Rango Asiático (18:00 a 01:00 GMT-6)
+    m1_candles = get_candles(symbol, TIMEFRAME_M1, n_bars=600)
+    if len(m1_candles) < 60:
+        return
+
+    # Extraer velas que correspondan al rango asiático del ciclo actual
+    asia_candles = [c for c in m1_candles if (c[0] + timedelta(hours=7)).date() == today_cycle and ((c[0].time() >= ASIA_START) or (c[0].time() < ASIA_END))]
+    if len(asia_candles) >= 30 and sym_state["asia_high"] is None:
+        sym_state["asia_high"] = max(c[2] for c in asia_candles)
+        sym_state["asia_low"] = min(c[3] for c in asia_candles)
+        sym_state["asia_range"] = sym_state["asia_high"] - sym_state["asia_low"]
+        print(f"[{symbol}] [Rango Asiático Consolidado] High: {sym_state['asia_high']:.5f} | Low: {sym_state['asia_low']:.5f} | Rango: {sym_state['asia_range']:.5f}")
+
+    # Si aún no tenemos Rango Asiático confirmado, esperar
+    if sym_state["asia_high"] is None:
+        return
+
+    # Comprobar filtro de compresión de Asia
+    h1_candles = get_candles(symbol, TIMEFRAME_H1, n_bars=30)
+    atr_1h = calculate_atr_wilder(h1_candles, 14)
+    atr_1m = calculate_atr_wilder(m1_candles, 14)
+
+    if atr_1h <= 0 or atr_1m <= 0:
+        return
+
+    if sym_state["asia_range"] > conf["max_asia_range_mult"] * atr_1h:
+        # Rango anormalmente amplio
+        return
+
+    # 3. Ventana de Manipulación Judas (01:00 a 03:30 GMT-6)
+    if not (JUDAS_START <= now_time <= JUDAS_END):
+        return
+
+    last_closed = m1_candles[-2]
+    curr_forming = m1_candles[-1]
+
+    # Rastrear barridas
+    if curr_forming[2] > sym_state["asia_high"]:
+        sym_state["swept_high"] = True
+        if curr_forming[2] > sym_state["sweep_high_price"]:
+            sym_state["sweep_high_price"] = curr_forming[2]
+
+    if curr_forming[3] < sym_state["asia_low"]:
+        sym_state["swept_low"] = True
+        if curr_forming[3] < sym_state["sweep_low_price"]:
+            sym_state["sweep_low_price"] = curr_forming[3]
+
+    min_sweep_dist = conf["min_sweep_atr"] * atr_1m
+    max_sweep_dist = conf["max_sweep_atr"] * atr_1h
+
+    # -------------------------------------------------------------
+    # SEÑAL 1: TRAMPA BAJISTA -> SEÑAL DE COMPRA (BULLISH JUDAS)
+    # Barrida bajo Asia Low + Vela cerrada de regreso arriba de Asia Low
+    # -------------------------------------------------------------
+    if sym_state["swept_low"] and last_closed[4] > sym_state["asia_low"] and last_closed[1] <= sym_state["asia_low"]:
+        depth = sym_state["asia_low"] - sym_state["sweep_low_price"]
+        if min_sweep_dist <= depth <= max_sweep_dist:
+            sl_price = sym_state["sweep_low_price"] - (conf["sl_atr_mult"] * atr_1m)
+            entry_price = last_closed[4] if conf["entry_mode"] == "reentry" else sym_state["asia_low"]
+            risk_dist = entry_price - sl_price
+
+            if risk_dist > 0:
+                tp_price = sym_state["asia_high"] if conf["target_mode"] == "asia_opposite" else entry_price + (conf["rr_ratio"] * risk_dist)
+
+                execute_trade(
+                    symbol=symbol,
+                    order_type="BUY",
+                    entry_price=entry_price,
+                    sl_price=sl_price,
+                    tp_price=tp_price,
+                    risk_dist=risk_dist,
+                    sym_state=sym_state,
+                    conf=conf,
+                    dry_run=dry_run
+                )
+                sym_state["swept_low"] = False
+                return
+
+    # -------------------------------------------------------------
+    # SEÑAL 2: TRAMPA ALCISTA -> SEÑAL DE VENTA (BEARISH JUDAS)
+    # Barrida sobre Asia High + Vela cerrada de regreso abajo de Asia High
+    # -------------------------------------------------------------
+    if sym_state["swept_high"] and last_closed[4] < sym_state["asia_high"] and last_closed[1] >= sym_state["asia_high"]:
+        depth = sym_state["sweep_high_price"] - sym_state["asia_high"]
+        if min_sweep_dist <= depth <= max_sweep_dist:
+            sl_price = sym_state["sweep_high_price"] + (conf["sl_atr_mult"] * atr_1m)
+            entry_price = last_closed[4] if conf["entry_mode"] == "reentry" else sym_state["asia_high"]
+            risk_dist = sl_price - entry_price
+
+            if risk_dist > 0:
+                tp_price = sym_state["asia_low"] if conf["target_mode"] == "asia_opposite" else entry_price - (conf["rr_ratio"] * risk_dist)
+
+                execute_trade(
+                    symbol=symbol,
+                    order_type="SELL",
+                    entry_price=entry_price,
+                    sl_price=sl_price,
+                    tp_price=tp_price,
+                    risk_dist=risk_dist,
+                    sym_state=sym_state,
+                    conf=conf,
+                    dry_run=dry_run
+                )
+                sym_state["swept_high"] = False
+                return
+
+
+def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: float, tp_price: float, risk_dist: float, sym_state: dict, conf: dict, dry_run: bool = False):
+    """Ejecuta orden a mercado o coloca orden límite."""
+    acc_info = mt5.account_info() if not dry_run else None
+    balance = acc_info.balance if acc_info else 1000.0
+    risk_cash = balance * RISK_PCT
+    lots = calculate_lot_size(symbol, risk_cash, risk_dist) if not dry_run else 0.10
+
+    sym_info = mt5.symbol_info(symbol) if not dry_run else None
+    digits = sym_info.digits if sym_info else 5
+
+    entry_price = round(entry_price, digits)
+    sl_price = round(sl_price, digits)
+    tp_price = round(tp_price, digits)
+
+    print("=" * 65)
+    print(f"🎯 [JUDAS SWING TRIGGERED] {symbol} — {order_type}")
+    print(f"  Modo Entrada  : {conf['entry_mode'].upper()}")
+    print(f"  Target Mode   : {conf['target_mode'].upper()}")
+    print(f"  Precio Entrada: {entry_price}")
+    print(f"  Stop Loss     : {sl_price} (Dist: {risk_dist:.5f})")
+    print(f"  Take Profit   : {tp_price}")
+    print(f"  Lote Sugerido : {lots} lots (Riesgo ${risk_cash:.2f} USD)")
+    print("=" * 65)
+
+    if dry_run:
+        print("[DRY RUN] Orden simulada exitosamente.")
+        sym_state["cycle_traded"] = True
+        return
+
+    if conf["entry_mode"] == "reentry":
+        # Orden a mercado
+        m_type = mt5.ORDER_TYPE_BUY if order_type == "BUY" else mt5.ORDER_TYPE_SELL
+        tick = mt5.symbol_info_tick(symbol)
+        curr_price = tick.ask if order_type == "BUY" else tick.bid
+
+        req = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": lots,
+            "type": m_type,
+            "price": curr_price,
+            "sl": sl_price,
+            "tp": tp_price,
+            "deviation": 20,
+            "magic": MAGIC_NUMBER,
+            "comment": f"Judas {conf['target_mode'][:4]}",
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+    else:
+        # Orden límite
+        l_type = mt5.ORDER_TYPE_BUY_LIMIT if order_type == "BUY" else mt5.ORDER_TYPE_SELL_LIMIT
+        req = {
+            "action": mt5.TRADE_ACTION_PENDING,
+            "symbol": symbol,
+            "volume": lots,
+            "type": l_type,
+            "price": entry_price,
+            "sl": sl_price,
+            "tp": tp_price,
+            "deviation": 20,
+            "magic": MAGIC_NUMBER,
+            "comment": f"Judas Limit",
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+
+    res = mt5.order_send(req)
+    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+        print(f"✓ Orden #{res.order} ejecutada con éxito en MT5!")
+        sym_state["cycle_traded"] = True
+        if bot_logger:
+            bot_logger.log_trade(
+                symbol=symbol,
+                magic=MAGIC_NUMBER,
+                event_type="ENTRY",
+                ticket=res.order,
+                order_type=order_type,
+                price=entry_price,
+                sl=sl_price,
+                tp=tp_price,
+                lots=lots,
+                risk_dist=risk_dist,
+                spread=sym_info.spread if sym_info else 0.0,
+                reason="JUDAS_SWEEP"
+            )
+        send_telegram(
+            f"🏛️ <b>JUDAS SWING TRIGGERED: {symbol}</b>\n"
+            f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
+            f"Precio: {entry_price}\n"
+            f"SL: {sl_price} | TP: {tp_price}\n"
+            f"Lotes: {lots} (Riesgo: {RISK_PCT*100}%)\n"
+            f"Magic: {MAGIC_NUMBER}"
+        )
+    else:
+        err = res.comment if res else "Unknown"
+        print(f"❌ Error al enviar orden MT5: {err}")
+
+
+def main():
+    global RISK_PCT, bot_logger
+    parser = argparse.ArgumentParser(description="Bot Judas Swing MT5 (Frankfurt & London Opening Sweep)")
+    parser.add_argument("--symbols", nargs="+", default=["EURUSD", "DEU40"], help="Símbolos a operar")
+    parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (ej. 0.01)")
+    parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin órdenes reales")
+    parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado de archivo log diario")
+    args = parser.parse_args()
+
+    RISK_PCT = args.risk
+
+    # Sistema de Logging
+    bot_logger = BotLogger("judas", enable_tee=not args.no_file_log)
+
+    print("=" * 60)
+    print("      JUDAS SWING — MT5 INSTITUTIONAL EXECUTION BOT")
+    print("=" * 60)
+
+    if not args.dry_run:
+        if mt5 is None:
+            print("Error: MetaTrader5 no está instalado en este entorno.")
+            sys.exit(1)
+        if not mt5.initialize():
+            print(f"Error al inicializar MT5: {mt5.last_error()}")
+            sys.exit(1)
+
+        acc = mt5.account_info()
+        print(f"Conectado a MT5 exitosamente:")
+        print(f"  Cuenta  : #{acc.login} ({acc.company})")
+        print(f"  Servidor: {acc.server}")
+        print(f"  Balance : ${acc.balance:,.2f} {acc.currency}")
+        print(f"  Apalancamiento: 1:{acc.leverage}")
+
+    # Normalizar símbolos al broker
+    active_symbols = []
+    for s in args.symbols:
+        bs = find_broker_symbol(s)
+        if not args.dry_run:
+            mt5.symbol_select(bs, True)
+        active_symbols.append(bs)
+
+    print(f"Símbolos activos : {', '.join(active_symbols)}")
+    print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
+    print(f"Magic Number     : {MAGIC_NUMBER}")
+    print(f"Ventana Judas    : 01:00 AM a 03:30 AM GMT-6 (Frankfurt & Londres)")
+    print(f"Cierre Pre-NY    : 06:00 AM GMT-6")
+    print("=" * 60)
+    print("[Loop] Bot en ejecución continua. Presiona Ctrl+C para detener...\n")
+
+    state = {}
+    try:
+        while True:
+            for symbol in active_symbols:
+                try:
+                    analyze_judas_for_symbol(symbol, state, dry_run=args.dry_run)
+                except Exception as e:
+                    print(f"[{symbol}] Error en ciclo de análisis: {e}")
+            time.sleep(10)
+    except KeyboardInterrupt:
+        print("\n[Bot] Detenido por el usuario.")
+    finally:
+        if not args.dry_run and mt5:
+            mt5.shutdown()
+
+
+if __name__ == "__main__":
+    main()

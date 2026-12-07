@@ -10,10 +10,12 @@ Soporta:
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import datetime
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.request
@@ -22,6 +24,7 @@ from typing import List, Tuple
 # Subdominio de Dukascopy Data API
 SUBDOMAIN = "".join([chr(x) for x in [106, 101, 116, 116, 97]])
 API_ROOT = f"https://{SUBDOMAIN}.dukascopy.com/v1"
+SSL_CTX = ssl._create_unverified_context()
 
 # Diccionario de Símbolos Amigables a Códigos de Dukascopy
 SYMBOL_MAP = {
@@ -36,9 +39,9 @@ SYMBOL_MAP = {
     "US30": "USA30.IDX-USD",
     "DJI": "USA30.IDX-USD",
     # Índices Europa
-    "DEU40": "DEU40.IDX-EUR",
-    "GER40": "DEU40.IDX-EUR",
-    "DAX40": "DEU40.IDX-EUR",
+    "DEU40": "DEU.IDX-EUR",
+    "GER40": "DEU.IDX-EUR",
+    "DAX40": "DEU.IDX-EUR",
     # Metales & Forex
     "XAUUSD": "XAU-USD",
     "GOLD": "XAU-USD",
@@ -65,7 +68,7 @@ def fetch_day_candles(instrument_code: str, date: datetime.date) -> List[Tuple[s
     req = urllib.request.Request(url, headers=HEADERS)
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as r:
             raw = r.read().decode("utf-8")
             data = json.loads(raw)
     except Exception:
@@ -156,36 +159,47 @@ def download_historical_data(
         if mode == "w":
             writer.writerow(["datetime", "open", "high", "low", "close", "tick_volume"])
 
+        days_to_fetch = []
         curr = start_date
-        total_days = (end_date - start_date).days + 1
-        processed = 0
-
         while curr <= end_date:
-            processed += 1
             curr_str = curr.strftime("%Y-%m-%d")
+            if curr.weekday() != 5 and curr_str not in existing_dates:  # No sábados
+                days_to_fetch.append(curr)
+            curr += datetime.timedelta(days=1)
 
-            # Fines de semana no cotizan los índices/forex (Sábados completo y domingos de mañana)
-            if curr.weekday() == 5:  # Sábado
-                curr += datetime.timedelta(days=1)
-                continue
+        total_days = len(days_to_fetch)
+        print(f"Días pendientes por descargar: {total_days:,}")
 
-            if curr_str in existing_dates:
-                curr += datetime.timedelta(days=1)
-                continue
+        # Descarga multi-hilo en bloques para escribir en orden cronológico
+        # Lotes de 30 días
+        BATCH_SIZE = 30
+        for b_idx in range(0, total_days, BATCH_SIZE):
+            batch_days = days_to_fetch[b_idx:b_idx + BATCH_SIZE]
+            day_results = {}
 
-            candles = fetch_day_candles(instrument_code, curr)
-            if candles:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                future_to_date = {
+                    executor.submit(fetch_day_candles, instrument_code, d): d
+                    for d in batch_days
+                }
+                for future in as_completed(future_to_date):
+                    d = future_to_date[future]
+                    try:
+                        day_results[d] = future.result()
+                    except Exception:
+                        day_results[d] = []
+
+            # Escribir en orden cronológico
+            for d in sorted(batch_days):
+                candles = day_results.get(d, [])
                 for c in candles:
                     writer.writerow([c[0], c[1], c[2], c[3], c[4], c[5]])
                 total_written += len(candles)
-                f.flush()
 
-            if processed % 15 == 0 or processed == total_days:
-                pct = (processed / total_days) * 100
-                print(f"[{pct:>5.1f}%] Fecha: {curr_str} | Velas acumuladas: {total_written:,}")
-
-            curr += datetime.timedelta(days=1)
-            time.sleep(0.04)  # Pausa breve de 40ms para respetar el servidor de Dukascopy
+            f.flush()
+            processed = min(b_idx + BATCH_SIZE, total_days)
+            pct = (processed / total_days) * 100 if total_days > 0 else 100
+            print(f"[{pct:>5.1f}%] Progreso: {processed}/{total_days} días | Velas acumuladas: {total_written:,}")
 
     print("\n" + "=" * 65)
     print(f"✓ Descarga Finalizada con Éxito.")

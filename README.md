@@ -37,3 +37,6 @@ Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
 11. **`optimize_scalp.py`:** Optimizador cuantitativo multi-núcleo (Grid Search paralelo) para calibrar R:R, Lookback de barrida, tiempo de espera CHoCH y colchón ATR de SL, con generación de heatmaps y exportación a JSON.
 12. **`OPTIMIZER_MANUAL.md`:** Manual completo del optimizador de parámetros, interpretación de mapas de calor e integración directa con MT5.
 13. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.
+14. **`bot_judas_mt5.py`:** Bot MT5 autónomo para la estrategia institucional **JUDAS SWING** (Apertura de Frankfurt y Londres 01:00 - 03:30 GMT-6). Opera barridas de rangos asiáticos con Magic Number `415003`.
+15. **`backtest_judas.py` & `optimize_judas.py`:** Motor y optimizador paralelo multi-núcleo para Judas Swing con generación de reportes HTML interactivos y exportación JSON.
+16. **`JUDAS_MANUAL.md`:** Manual operativo y fundamentos cuantitativos del Judas Swing en EURUSD (PF 1.54, +138.26%) y DEU40 (PF 1.10, +24.34%).

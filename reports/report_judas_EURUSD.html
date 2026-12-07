@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Reporte de Optimización Judas Swing (EURUSD)</title>
+    <style>
+        :root {
+            --bg: #131722;
+            --panel: #1e222d;
+            --card-border: #2a2e39;
+            --text: #d1d4dc;
+            --text-muted: #787b86;
+            --accent: #00e676;
+            --red: #ff5252;
+            --yellow: #ffeb3b;
+        }
+        body {
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 24px;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--card-border);
+            padding-bottom: 16px;
+            margin-bottom: 24px;
+        }
+        .header h1 { margin: 0; font-size: 24px; color: #fff; }
+        .badge {
+            background: #2a2e39;
+            padding: 6px 14px;
+            border-radius: 4px;
+            font-size: 13px;
+            color: var(--accent);
+            font-weight: bold;
+        }
+        .grid-cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--card-border);
+            border-radius: 8px;
+            padding: 16px;
+        }
+        .card .title { font-size: 12px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px; }
+        .card .value { font-size: 22px; font-weight: bold; color: #fff; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: var(--panel);
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid var(--card-border);
+            font-size: 13px;
+        }
+        th, td {
+            padding: 10px 14px;
+            text-align: right;
+            border-bottom: 1px solid var(--card-border);
+        }
+        th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) {
+            text-align: left;
+        }
+        th {
+            background: #181c27;
+            color: var(--text-muted);
+            cursor: pointer;
+            user-select: none;
+        }
+        th:hover { color: #fff; }
+        tr:hover { background: rgba(255,255,255,0.03); }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <h1>Reporte Cuantitativo: Judas Swing (EURUSD)</h1>
+            <p style="margin: 4px 0 0 0; color: var(--text-muted); font-size: 13px;">
+                Apertura Europea (Frankfurt / Londres) | Barrida de Rango Asiático (18:00 - 01:00 GMT-6)
+            </p>
+        </div>
+        <div class="badge">Combinaciones Evaluadas: 12</div>
+    </div>
+
+    <div class="grid-cards">
+        <div class="card">
+            <div class="title">Configuración Ganadora</div>
+            <div class="value" style="color: var(--accent); font-size: 18px;">
+                Asia Opp | RETEST
+            </div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+                SL: 0.3 ATR | Sweep: 0.5-1.2
+            </div>
+        </div>
+        <div class="card">
+            <div class="title">Profit Factor</div>
+            <div class="value" style="color: #00e676;">1.54</div>
+        </div>
+        <div class="card">
+            <div class="title">Retorno Total</div>
+            <div class="value" style="color: #00e676;">+138.26%</div>
+        </div>
+        <div class="card">
+            <div class="title">Max Drawdown</div>
+            <div class="value" style="color: #00e676;">10.80%</div>
+        </div>
+        <div class="card">
+            <div class="title">Win Rate / Trades</div>
+            <div class="value">46.7% <span style="font-size: 14px; color: var(--text-muted);">(270 ops)</span></div>
+        </div>
+    </div>
+
+    <h2 style="font-size: 18px; margin-bottom: 12px;">Tabla Clasificatoria de Parámetros (Ordenable por columna)</h2>
+    <table id="leaderboard">
+        <thead>
+            <tr>
+                <th onclick="sortTable(0)">#</th>
+                <th onclick="sortTable(1)">Target</th>
+                <th onclick="sortTable(2)">Entrada</th>
+                <th onclick="sortTable(3)">Barrida (Min/Max)</th>
+                <th onclick="sortTable(4)">Colchón SL</th>
+                <th onclick="sortTable(5)">Max Asia</th>
+                <th onclick="sortTable(6)">Trades</th>
+                <th onclick="sortTable(7)">Win Rate</th>
+                <th onclick="sortTable(8)">PF</th>
+                <th onclick="sortTable(9)">Retorno</th>
+                <th onclick="sortTable(10)">Max DD</th>
+                <th onclick="sortTable(11)">Score</th>
+            </tr>
+        </thead>
+        <tbody>
+            
+        <tr style="background: rgba(0, 230, 118, 0.12); font-weight: bold;">
+            <td>1</td>
+            <td><strong>Asia Opp</strong></td>
+            <td>Retest (5v)</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>270</td>
+            <td>46.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.54</td>
+            <td style="color: #00e676;">+138.26%</td>
+            <td style="color: #00e676;">10.80%</td>
+            <td><strong>47.9</strong></td>
+        </tr>
+        
+        <tr >
+            <td>2</td>
+            <td><strong>Asia Opp</strong></td>
+            <td>Retest (5v)</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>270</td>
+            <td>46.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.54</td>
+            <td style="color: #00e676;">+138.26%</td>
+            <td style="color: #00e676;">10.80%</td>
+            <td><strong>47.9</strong></td>
+        </tr>
+        
+        <tr >
+            <td>3</td>
+            <td><strong>Asia Opp</strong></td>
+            <td>Retest (5v)</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>270</td>
+            <td>46.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.54</td>
+            <td style="color: #00e676;">+138.26%</td>
+            <td style="color: #00e676;">10.80%</td>
+            <td><strong>47.9</strong></td>
+        </tr>
+        
+        <tr >
+            <td>4</td>
+            <td><strong>1:2.5</strong></td>
+            <td>Retest (5v)</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>270</td>
+            <td>42.6%</td>
+            <td style="color: #00e676; font-weight: bold;">1.40</td>
+            <td style="color: #00e676;">+82.21%</td>
+            <td style="color: #00e676;">8.18%</td>
+            <td><strong>34.2</strong></td>
+        </tr>
+        
+        <tr >
+            <td>5</td>
+            <td><strong>1:2.0</strong></td>
+            <td>Retest (5v)</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>270</td>
+            <td>46.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.44</td>
+            <td style="color: #00e676;">+81.96%</td>
+            <td style="color: #00e676;">9.16%</td>
+            <td><strong>31.3</strong></td>
+        </tr>
+        
+        <tr >
+            <td>6</td>
+            <td><strong>1:1.8</strong></td>
+            <td>Retest (5v)</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>270</td>
+            <td>47.0%</td>
+            <td style="color: #00e676; font-weight: bold;">1.34</td>
+            <td style="color: #00e676;">+59.22%</td>
+            <td style="color: #00e676;">9.87%</td>
+            <td><strong>19.6</strong></td>
+        </tr>
+        
+        <tr >
+            <td>7</td>
+            <td><strong>Asia Opp</strong></td>
+            <td>Re-entry</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>319</td>
+            <td>52.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.28</td>
+            <td style="color: #00e676;">+54.59%</td>
+            <td style="color: #ffeb3b;">12.79%</td>
+            <td><strong>13.7</strong></td>
+        </tr>
+        
+        <tr >
+            <td>8</td>
+            <td><strong>Asia Opp</strong></td>
+            <td>Re-entry</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>319</td>
+            <td>52.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.28</td>
+            <td style="color: #00e676;">+54.59%</td>
+            <td style="color: #ffeb3b;">12.79%</td>
+            <td><strong>13.7</strong></td>
+        </tr>
+        
+        <tr >
+            <td>9</td>
+            <td><strong>Asia Opp</strong></td>
+            <td>Re-entry</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>319</td>
+            <td>52.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.28</td>
+            <td style="color: #00e676;">+54.59%</td>
+            <td style="color: #ffeb3b;">12.79%</td>
+            <td><strong>13.7</strong></td>
+        </tr>
+        
+        <tr >
+            <td>10</td>
+            <td><strong>1:2.5</strong></td>
+            <td>Re-entry</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>319</td>
+            <td>40.8%</td>
+            <td style="color: #00e676; font-weight: bold;">1.24</td>
+            <td style="color: #00e676;">+51.13%</td>
+            <td style="color: #ffeb3b;">17.71%</td>
+            <td><strong>8.9</strong></td>
+        </tr>
+        
+        <tr >
+            <td>11</td>
+            <td><strong>1:2.0</strong></td>
+            <td>Re-entry</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>319</td>
+            <td>42.3%</td>
+            <td style="color: #00e676; font-weight: bold;">1.19</td>
+            <td style="color: #00e676;">+38.80%</td>
+            <td style="color: #ffeb3b;">19.27%</td>
+            <td><strong>6.0</strong></td>
+        </tr>
+        
+        <tr >
+            <td>12</td>
+            <td><strong>1:1.8</strong></td>
+            <td>Re-entry</td>
+            <td>0.5 / 1.2</td>
+            <td>0.3 ATR</td>
+            <td>2.0x</td>
+            <td>319</td>
+            <td>42.9%</td>
+            <td style="color: #ffeb3b; font-weight: bold;">1.14</td>
+            <td style="color: #00e676;">+26.69%</td>
+            <td style="color: #ffeb3b;">18.02%</td>
+            <td><strong>4.2</strong></td>
+        </tr>
+        
+        </tbody>
+    </table>
+
+    <script>
+        function sortTable(n) {
+            var table = document.getElementById("leaderboard");
+            var rows = Array.from(table.rows).slice(1);
+            var isAsc = table.getAttribute("data-sort-dir") !== "asc";
+            table.setAttribute("data-sort-dir", isAsc ? "asc" : "desc");
+
+            rows.sort(function(rowA, rowB) {
+                var cellA = rowA.cells[n].innerText.replace(/[^0-9.-]/g, '');
+                var cellB = rowB.cells[n].innerText.replace(/[^0-9.-]/g, '');
+                var valA = parseFloat(cellA);
+                var valB = parseFloat(cellB);
+                if (isNaN(valA) || isNaN(valB)) {
+                    valA = rowA.cells[n].innerText.toLowerCase();
+                    valB = rowB.cells[n].innerText.toLowerCase();
+                    return isAsc ? (valA > valB ? 1 : -1) : (valA < valB ? 1 : -1);
+                }
+                return isAsc ? valA - valB : valB - valA;
+            });
+
+            var tbody = table.getElementsByTagName('tbody')[0];
+            rows.forEach(function(row) { tbody.appendChild(row); });
+        }
+    </script>
+</body>
+</html>

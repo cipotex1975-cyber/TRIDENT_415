@@ -1,0 +1,29 @@
+{
+    "symbol": "EURUSD",
+    "clean_symbol": "EURUSD",
+    "strategy": "JUDAS_SWING_FRANKFURT_LONDON",
+    "updated_at": "2026-12-07T13:39:16.064131",
+    "parameters": {
+        "rr_ratio": 1.8,
+        "target_mode": "asia_opposite",
+        "min_sweep_atr": 0.5,
+        "max_sweep_atr": 1.2,
+        "sl_atr_mult": 0.3,
+        "entry_mode": "retest",
+        "max_wait_retest": 5,
+        "max_asia_range_mult": 2.0,
+        "session_hours_gmt6": {
+            "asia_range": "18:00 - 01:00",
+            "judas_window": "01:00 - 03:30",
+            "pre_ny_close": "06:00"
+        }
+    },
+    "performance": {
+        "trades": 270,
+        "win_rate": 46.666666666666664,
+        "profit_factor": 1.5386781696711158,
+        "return_pct": 138.25610258689406,
+        "max_drawdown": 10.80142024430687,
+        "score": 47.88518602195558
+    }
+}

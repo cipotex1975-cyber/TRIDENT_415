@@ -1,0 +1,29 @@
+{
+    "symbol": "DEU40",
+    "clean_symbol": "DEU40",
+    "strategy": "JUDAS_SWING_FRANKFURT_LONDON",
+    "updated_at": "2026-12-07T13:36:31.658992",
+    "parameters": {
+        "rr_ratio": 3.0,
+        "target_mode": "rr",
+        "min_sweep_atr": 0.5,
+        "max_sweep_atr": 1.0,
+        "sl_atr_mult": 0.2,
+        "entry_mode": "reentry",
+        "max_wait_retest": 3,
+        "max_asia_range_mult": 1.5,
+        "session_hours_gmt6": {
+            "asia_range": "18:00 - 01:00",
+            "judas_window": "01:00 - 03:30",
+            "pre_ny_close": "06:00"
+        }
+    },
+    "performance": {
+        "trades": 333,
+        "win_rate": 34.234234234234236,
+        "profit_factor": 1.1031991499544624,
+        "return_pct": 24.340353839269348,
+        "max_drawdown": 17.269067662398886,
+        "score": 3.9222338940375496
+    }
+}

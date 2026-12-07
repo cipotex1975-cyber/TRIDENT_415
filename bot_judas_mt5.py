@@ -414,6 +414,14 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
     if dry_run:
         print("[DRY RUN] Orden simulada exitosamente.")
         sym_state["cycle_traded"] = True
+        send_telegram(
+            f"🏛️ <b>[DRY-RUN] JUDAS SWING DETECTADO: {symbol}</b>\n"
+            f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
+            f"Precio: {entry_price}\n"
+            f"SL: {sl_price} | TP: {tp_price}\n"
+            f"Lotes sugeridos: {lots} (Riesgo: {RISK_PCT*100:.1f}%)\n"
+            f"Modo: Simulación (Dry-Run)"
+        )
         return
 
     if conf["entry_mode"] == "reentry":
@@ -534,6 +542,21 @@ def main():
     print(f"Cierre Pre-NY    : 06:00 AM GMT-6")
     print("=" * 60)
     print("[Loop] Bot en ejecución continua. Presiona Ctrl+C para detener...\n")
+
+    # Notificación de inicio en Telegram
+    acc_login = acc.login if (not args.dry_run and acc) else 'Dry-Run / Simulado'
+    acc_bal = acc.balance if (not args.dry_run and acc) else 1000.0
+    acc_curr = acc.currency if (not args.dry_run and acc) else 'USD'
+    startup_msg = (
+        "🏛️ <b>Bot MT5 JUDAS SWING Iniciado</b>\n"
+        f"Cuenta: #{acc_login} | Balance: ${acc_bal:,.2f} {acc_curr}\n"
+        f"Símbolos: {', '.join(active_symbols)}\n"
+        f"Horario: <b>01:00 AM – 03:30 AM GMT-6</b> (Frankfurt/Londres)\n"
+        f"Cierre Pre-NY: <b>06:00 AM GMT-6</b>\n"
+        f"Riesgo: {RISK_PCT * 100:.1f}% por trade | Magic: {MAGIC_NUMBER}\n"
+        f"Modo: {'<b>SIMULACIÓN (Dry-Run)</b>' if args.dry_run else '<b>REAL MT5</b>'}"
+    )
+    send_telegram(startup_msg)
 
     state = {}
     try:

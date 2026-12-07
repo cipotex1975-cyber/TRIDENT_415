@@ -1,0 +1,23 @@
+{
+    "symbol": "USA500",
+    "clean_symbol": "USA500",
+    "strategy": "SCALP_SURFER_RETEST_PULLBACK",
+    "updated_at": "2026-12-07T03:02:07.436796",
+    "parameters": {
+        "rr_ratio": 1.8,
+        "pullback_pct": 0.5,
+        "lookback_swing": 30,
+        "max_pullback_wait": 8,
+        "max_choch_wait": 12,
+        "sl_atr_mult": 0.3,
+        "cooldown_bars": 20
+    },
+    "performance": {
+        "total_trades": 823,
+        "win_rate": 36.57,
+        "profit_factor": 1.04,
+        "net_return_pct": 13.15,
+        "max_drawdown_pct": 26.77,
+        "score": 10.14
+    }
+}

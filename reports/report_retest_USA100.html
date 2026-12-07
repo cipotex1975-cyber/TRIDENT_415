@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Reporte de Optimización SCALP-SURFER Retesteo (USA100)</title>
+    <style>
+        :root {
+            --bg: #131722;
+            --panel: #1e222d;
+            --card-border: #2a2e39;
+            --text: #d1d4dc;
+            --text-muted: #787b86;
+            --accent: #2962ff;
+            --green: #00e676;
+            --red: #ff5252;
+            --yellow: #ffeb3b;
+        }
+        body {
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 24px;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .header {
+            border-bottom: 1px solid var(--card-border);
+            padding-bottom: 16px;
+            margin-bottom: 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .header h1 { margin: 0; font-size: 24px; color: #fff; }
+        .header .badge {
+            background: rgba(41, 98, 255, 0.15);
+            color: #2962ff;
+            border: 1px solid #2962ff;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 16px;
+            margin-bottom: 28px;
+        }
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--card-border);
+            border-radius: 8px;
+            padding: 18px;
+        }
+        .card .title { font-size: 12px; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px; }
+        .card .value { font-size: 26px; font-weight: bold; color: #fff; }
+        .card .sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+        .charts-section {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        @media (max-width: 860px) {
+            .charts-section { grid-template-columns: 1fr; }
+        }
+        .chart-box {
+            background: var(--panel);
+            border: 1px solid var(--card-border);
+            border-radius: 8px;
+            padding: 16px;
+            text-align: center;
+        }
+        .chart-box img { max-width: 100%; height: auto; border-radius: 4px; }
+        .chart-box h3 { margin-top: 0; font-size: 15px; color: #fff; }
+        .table-section {
+            background: var(--panel);
+            border: 1px solid var(--card-border);
+            border-radius: 8px;
+            padding: 20px;
+            overflow-x: auto;
+        }
+        .table-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        .search-box {
+            background: var(--bg);
+            border: 1px solid var(--card-border);
+            color: #fff;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            width: 240px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+            text-align: left;
+        }
+        th, td {
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--card-border);
+        }
+        th {
+            color: var(--text-muted);
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+        }
+        th:hover { color: #fff; }
+        tr:hover { background: rgba(255, 255, 255, 0.03); }
+        .footer {
+            margin-top: 30px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div>
+                <h1>🏄 SCALP-SURFER SMC: Calibración Retesteo Post-CHoCH</h1>
+                <div style="color: var(--text-muted); font-size: 13px; margin-top: 4px;">
+                    Símbolo: <strong>USA100</strong> &bull; Total combinaciones evaluadas: <strong>12</strong>
+                </div>
+            </div>
+            <div class="badge">Opción B: Pullback Entry</div>
+        </div>
+
+        <div class="kpi-grid">
+            <div class="card">
+                <div class="title">Mejor Configuración</div>
+                <div class="value" style="color: var(--green);">1:2.0 | 50%</div>
+                <div class="sub">Lookback: 30m &bull; Wait: 8 velas</div>
+            </div>
+            <div class="card">
+                <div class="title">Profit Factor Óptimo</div>
+                <div class="value" style="color: var(--green);">1.18</div>
+                <div class="sub">Puntuación: 127.2 pts</div>
+            </div>
+            <div class="card">
+                <div class="title">Retorno Neto</div>
+                <div class="value" style="color: var(--green);">+121.84%</div>
+                <div class="sub">R: +88.0R</div>
+            </div>
+            <div class="card">
+                <div class="title">Win Rate</div>
+                <div class="value">37.0%</div>
+                <div class="sub">794 operaciones totales</div>
+            </div>
+            <div class="card">
+                <div class="title">Max Drawdown</div>
+                <div class="value" style="color: var(--green);">12.85%</div>
+                <div class="sub">SL Buffer: 0.3 ATR</div>
+            </div>
+        </div>
+
+        <div class="charts-section">
+            <div class="chart-box">
+                <h3>🗺️ Mapa de Calor: % Pullback vs. Ratio R:R</h3>
+                <img src='heatmap_retest_USA100.png' alt='Heatmap'>
+            </div>
+            <div class="chart-box">
+                <h3>🎯 Frontera Riesgo vs. Retorno (Scatter Plot)</h3>
+                <img src='scatter_risk_return_retest_USA100.png' alt='Scatter Plot'>
+            </div>
+        </div>
+
+        <div class="table-section">
+            <div class="table-controls">
+                <h3 style="margin: 0; font-size: 16px;">Ranking Completo de Configuraciones (Retesteo)</h3>
+                <input type="text" id="searchInput" class="search-box" placeholder="Filtrar (ej. 1:1.5, 50%)..." onkeyup="filterTable()">
+            </div>
+            <table id="resultsTable">
+                <thead>
+                    <tr>
+                        <th onclick="sortTable(0, true)"># ⬍</th>
+                        <th onclick="sortTable(1, false)">R:R ⬍</th>
+                        <th onclick="sortTable(2, true)">Pullback ⬍</th>
+                        <th onclick="sortTable(3, true)">Lookback ⬍</th>
+                        <th onclick="sortTable(4, true)">Espera Lím ⬍</th>
+                        <th onclick="sortTable(5, true)">Espera CHoCH ⬍</th>
+                        <th onclick="sortTable(6, true)">SL ATR ⬍</th>
+                        <th onclick="sortTable(7, true)">Trades ⬍</th>
+                        <th onclick="sortTable(8, true)">Win Rate ⬍</th>
+                        <th onclick="sortTable(9, true)">Profit Factor ⬍</th>
+                        <th onclick="sortTable(10, true)">Retorno ⬍</th>
+                        <th onclick="sortTable(11, true)">Max DD ⬍</th>
+                        <th onclick="sortTable(12, true)">Score ⬍</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    
+        <tr style="background: rgba(0, 230, 118, 0.12); font-weight: bold;">
+            <td>1</td>
+            <td><strong>1:2.0</strong></td>
+            <td>50%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>10 v</td>
+            <td>0.3 ATR</td>
+            <td>794</td>
+            <td>37.0%</td>
+            <td style="color: #00e676; font-weight: bold;">1.18</td>
+            <td style="color: #00e676;">+121.84%</td>
+            <td style="color: #ffeb3b;">12.85%</td>
+            <td><strong>127.2</strong></td>
+        </tr>
+        
+        <tr >
+            <td>2</td>
+            <td><strong>1:2.0</strong></td>
+            <td>50%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>12 v</td>
+            <td>0.3 ATR</td>
+            <td>833</td>
+            <td>36.9%</td>
+            <td style="color: #00e676; font-weight: bold;">1.17</td>
+            <td style="color: #00e676;">+120.99%</td>
+            <td style="color: #ffeb3b;">17.50%</td>
+            <td><strong>123.9</strong></td>
+        </tr>
+        
+        <tr >
+            <td>3</td>
+            <td><strong>1:1.8</strong></td>
+            <td>50%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>10 v</td>
+            <td>0.3 ATR</td>
+            <td>775</td>
+            <td>39.6%</td>
+            <td style="color: #00e676; font-weight: bold;">1.18</td>
+            <td style="color: #00e676;">+116.69%</td>
+            <td style="color: #ffeb3b;">14.60%</td>
+            <td><strong>121.2</strong></td>
+        </tr>
+        
+        <tr >
+            <td>4</td>
+            <td><strong>1:1.8</strong></td>
+            <td>50%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>12 v</td>
+            <td>0.3 ATR</td>
+            <td>814</td>
+            <td>39.4%</td>
+            <td style="color: #00e676; font-weight: bold;">1.17</td>
+            <td style="color: #00e676;">+116.37%</td>
+            <td style="color: #ffeb3b;">16.13%</td>
+            <td><strong>120.0</strong></td>
+        </tr>
+        
+        <tr >
+            <td>5</td>
+            <td><strong>1:2.0</strong></td>
+            <td>50%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>8 v</td>
+            <td>0.3 ATR</td>
+            <td>725</td>
+            <td>36.7%</td>
+            <td style="color: #00e676; font-weight: bold;">1.16</td>
+            <td style="color: #00e676;">+92.40%</td>
+            <td style="color: #ff5252;">27.12%</td>
+            <td><strong>90.4</strong></td>
+        </tr>
+        
+        <tr >
+            <td>6</td>
+            <td><strong>1:1.8</strong></td>
+            <td>50%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>8 v</td>
+            <td>0.3 ATR</td>
+            <td>705</td>
+            <td>39.1%</td>
+            <td style="color: #00e676; font-weight: bold;">1.16</td>
+            <td style="color: #00e676;">+84.45%</td>
+            <td style="color: #ff5252;">20.82%</td>
+            <td><strong>85.6</strong></td>
+        </tr>
+        
+        <tr >
+            <td>7</td>
+            <td><strong>1:1.8</strong></td>
+            <td>38%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>10 v</td>
+            <td>0.3 ATR</td>
+            <td>484</td>
+            <td>40.3%</td>
+            <td style="color: #00e676; font-weight: bold;">1.21</td>
+            <td style="color: #00e676;">+77.58%</td>
+            <td style="color: #ffeb3b;">11.07%</td>
+            <td><strong>84.2</strong></td>
+        </tr>
+        
+        <tr >
+            <td>8</td>
+            <td><strong>1:2.0</strong></td>
+            <td>38%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>12 v</td>
+            <td>0.3 ATR</td>
+            <td>569</td>
+            <td>37.3%</td>
+            <td style="color: #00e676; font-weight: bold;">1.19</td>
+            <td style="color: #00e676;">+84.08%</td>
+            <td style="color: #ff5252;">23.68%</td>
+            <td><strong>84.1</strong></td>
+        </tr>
+        
+        <tr >
+            <td>9</td>
+            <td><strong>1:2.0</strong></td>
+            <td>38%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>10 v</td>
+            <td>0.3 ATR</td>
+            <td>544</td>
+            <td>37.3%</td>
+            <td style="color: #00e676; font-weight: bold;">1.19</td>
+            <td style="color: #00e676;">+80.90%</td>
+            <td style="color: #ff5252;">22.86%</td>
+            <td><strong>81.4</strong></td>
+        </tr>
+        
+        <tr >
+            <td>10</td>
+            <td><strong>1:1.8</strong></td>
+            <td>38%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>8 v</td>
+            <td>0.3 ATR</td>
+            <td>439</td>
+            <td>40.5%</td>
+            <td style="color: #00e676; font-weight: bold;">1.23</td>
+            <td style="color: #00e676;">+73.74%</td>
+            <td style="color: #ffeb3b;">13.67%</td>
+            <td><strong>79.2</strong></td>
+        </tr>
+        
+        <tr >
+            <td>11</td>
+            <td><strong>1:1.8</strong></td>
+            <td>38%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>12 v</td>
+            <td>0.3 ATR</td>
+            <td>505</td>
+            <td>39.8%</td>
+            <td style="color: #00e676; font-weight: bold;">1.19</td>
+            <td style="color: #00e676;">+69.98%</td>
+            <td style="color: #ffeb3b;">11.58%</td>
+            <td><strong>76.1</strong></td>
+        </tr>
+        
+        <tr >
+            <td>12</td>
+            <td><strong>1:2.0</strong></td>
+            <td>38%</td>
+            <td>30m</td>
+            <td>8 v</td>
+            <td>8 v</td>
+            <td>0.3 ATR</td>
+            <td>497</td>
+            <td>37.0%</td>
+            <td style="color: #00e676; font-weight: bold;">1.18</td>
+            <td style="color: #00e676;">+64.53%</td>
+            <td style="color: #ff5252;">21.00%</td>
+            <td><strong>65.8</strong></td>
+        </tr>
+        
+                </tbody>
+            </table>
+        </div>
+
+        <div class="footer">
+            TRIDENT 415 & SCALP-SURFER SMC Quantitative Systems &bull; Conexión Automática a MetaTrader 5
+        </div>
+    </div>
+
+    <script>
+        function filterTable() {
+            var input = document.getElementById("searchInput");
+            var filter = input.value.toUpperCase();
+            var table = document.getElementById("resultsTable");
+            var tr = table.getElementsByTagName("tr");
+            for (var i = 1; i < tr.length; i++) {
+                var visible = false;
+                var tds = tr[i].getElementsByTagName("td");
+                for (var j = 0; j < tds.length; j++) {
+                    if (tds[j] && tds[j].innerText.toUpperCase().indexOf(filter) > -1) {
+                        visible = true;
+                        break;
+                    }
+                }
+                tr[i].style.display = visible ? "" : "none";
+            }
+        }
+
+        function sortTable(n, isNumeric) {
+            var table = document.getElementById("resultsTable");
+            var rows = Array.from(table.rows).slice(1);
+            var ascending = table.getAttribute("data-sort-dir") !== "asc";
+            table.setAttribute("data-sort-dir", ascending ? "asc" : "desc");
+
+            rows.sort(function(rowA, rowB) {
+                var cellA = rowA.cells[n].innerText.replace(/[^0-9.-]/g, '');
+                var cellB = rowB.cells[n].innerText.replace(/[^0-9.-]/g, '');
+                if (isNumeric) {
+                    var valA = parseFloat(cellA) || 0;
+                    var valB = parseFloat(cellB) || 0;
+                    return ascending ? valA - valB : valB - valA;
+                } else {
+                    return ascending ? cellA.localeCompare(cellB) : cellB.localeCompare(cellA);
+                }
+            });
+
+            var tbody = table.getElementsByTagName('tbody')[0];
+            rows.forEach(function(row) { tbody.appendChild(row); });
+        }
+    </script>
+</body>
+</html>

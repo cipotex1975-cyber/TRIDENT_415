@@ -44,7 +44,7 @@ SESSIONS_GMT6 = [
 WALL_STREET_SESSION_GMT6 = (dtime(7, 30), dtime(13, 30))  # 09:30 AM a 03:30 PM ET
 
 # Configuración base por defecto
-# Instancia global del logger y auditor
+MAGIC_NUMBER = 415002  # Magic number exclusivo para SCALP-SURFER Retesteo (M1)
 bot_logger: BotLogger = None
 DEFAULT_LOOKBACK = 30
 DEFAULT_MAX_WAIT = 8

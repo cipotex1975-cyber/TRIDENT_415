@@ -44,7 +44,7 @@ SESSIONS_GMT6 = [
 ]
 
 # Configuración por defecto TRIDENT 415
-# Instancia global del logger y auditor
+MAGIC_NUMBER = 415001  # Magic number exclusivo para TRIDENT 415 (4H/15M/5M)
 bot_logger: BotLogger = None
 PIVOT_LEN_4H = 5
 ATR_MULT_ZONE = 0.5

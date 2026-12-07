@@ -39,6 +39,11 @@ SYMBOL_CURRENCIES = {
     "USDCAD": ["USD", "CAD"],
     "USDCHF": ["USD", "CHF"],
     "NZDUSD": ["NZD", "USD"],
+    # Índices EE.UU.
+    "USA100": ["USD"],
+    "USTEC": ["USD"],
+    "NAS100": ["USD"],
+    "US100": ["USD"],
 }
 
 # Umbrales máximos de spread permitidos por símbolo (en puntos del broker FxPro)
@@ -52,6 +57,11 @@ DEFAULT_MAX_SPREADS = {
     "AUDUSD": 25,
     "USDCAD": 25,
     "USDCHF": 25,
+    # Índices EE.UU. (en puntos de cotización broker MT5, ej. 2.0 a 2.5 pts)
+    "USA100": 250,
+    "USTEC": 250,
+    "NAS100": 250,
+    "US100": 250,
 }
 
 

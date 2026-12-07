@@ -15,18 +15,22 @@ En las pruebas y optimizaciones multitemporales de más de 370,000 velas de 1 mi
 
 ---
 
-## 2. Portafolio Calibrado: Los 3 Activos Validados
+## 2. Portafolio Calibrado: Los 4 Activos Validados
 
-El bot incluye por defecto los parámetros matemáticamente óptimos para la tríada de activos aprobados:
+El bot incluye por defecto los parámetros matemáticamente óptimos para la cartera aprobada en backtesting multitemporal:
 
-| Par / Símbolo | Tipo de Retroceso | Ratio R:R | SL Buffer | Rendimiento Backtest | Profit Factor | Win Rate | Drawdown Máx |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **XAU/USD (Oro)** | **38.2%** (0.38) | **1:2.0** | 0.3 ATR | **+34.56%** | **1.24** | 38.2% | **11.70%** |
-| **EUR/USD** | **50.0%** (0.50) | **1:1.3** | 0.3 ATR | **+20.09%** | **1.15** | 46.9% | **12.76%** |
-| **USD/JPY** | **38.2%** (0.38) | **1:1.8** | 0.3 ATR | **+17.63%** | **1.18** | 39.5% | **17.51%** |
+| Par / Símbolo | Tipo de Retroceso | Ratio R:R | SL Buffer | Rendimiento Backtest | Profit Factor | Win Rate | Drawdown Máx | Sesión Operativa (GMT-6) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 🏆 **USA100 (Nasdaq 100)** | **50.0%** (0.50) | **1:2.0** | 0.3 ATR | **+121.84%** (3 Años) | **1.18** | 37.0% | **12.85%** | **Wall Street (07:30 - 13:30)** |
+| 🥇 **XAU/USD (Oro)** | **38.2%** (0.38) | **1:2.0** | 0.3 ATR | **+34.56%** | **1.24** | 38.2% | **11.70%** | Londres / NY (01:30-04:30 / 06:30-11:30) |
+| 🥈 **EUR/USD** | **50.0%** (0.50) | **1:1.3** | 0.3 ATR | **+20.09%** | **1.15** | 46.9% | **12.76%** | Londres / NY (01:30-04:30 / 06:30-11:30) |
+| 🥉 **USD/JPY** | **38.2%** (0.38) | **1:1.8** | 0.3 ATR | **+17.63%** | **1.18** | 39.5% | **17.51%** | Londres / NY (01:30-04:30 / 06:30-11:30) |
 
 > [!NOTE]
-> **USD/CAD Excluido:** Los análisis de optimización demostraron que USD/CAD tiene una zona de rentabilidad sumamente estrecha (sólo 2 de 12 combinaciones positivas) y el spread en 1M degrada severamente el rendimiento. Por seguridad de capital, queda fuera de la cartera activa.
+> **Activos Excluidos por Rigor Institucional:**
+> - **USD/CAD Excluido:** Zona de rentabilidad muy estrecha y spread degradante en 1M.
+> - **S&P 500 (USA500) Excluido:** Retorno magro (+13.1%), PF 1.04 y DD del 26.7% debido a la alta absorción y arbitraje pasivo en 1M.
+> - **DAX 40 (DEU40) Excluido:** Retorno negativo (-4.4%), PF 1.00 y DD del 37.0% por mechas de barrido agresivas en la apertura europea.
 
 ---
 
@@ -90,29 +94,32 @@ A diferencia de un bot tradicional que entra a mercado ciegamente, este bot gest
 ### A. Modo Simulación / Dry-Run (Recomendado para primera prueba)
 Evalúa velas reales en MT5, detecta sweeps y CHoCHs, calcula puntos de entrada y precios límite, pero **no envía órdenes de dinero real** ni modifica tu cuenta:
 ```powershell
-python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY --dry-run
+python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY USA100 --dry-run
 ```
 
-### B. Modo Institucional Oficial (Sesiones Londres y Nueva York)
-Opera en los horarios con mayor liquidez y menor spread:
-* **Sesión Londres:** 01:30 AM a 04:30 AM (GMT-6 El Salvador).
-* **Sesión Nueva York:** 06:30 AM a 11:30 AM (GMT-6 El Salvador).
+### B. Modo Institucional Oficial (Flota Completa de 4 Activos)
+Opera automáticamente en los horarios con mayor volumen y menor spread, discriminando por mercado:
+* **Forex y Metales (EURUSD, USDJPY, XAUUSD):**
+  - Sesión Londres: 01:30 AM a 04:30 AM (GMT-6).
+  - Sesión Nueva York: 06:30 AM a 11:30 AM (GMT-6).
+* **Índices de EE.UU. (USA100 / Nasdaq):**
+  - Sesión Wall Street: 07:30 AM a 01:30 PM (GMT-6).
 
 ```powershell
-python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY
+python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY USA100
 ```
-*(Si tu broker nombra al oro como `GOLD`, usa `--symbols GOLD EURUSD USDJPY`).*
+*(Si tu broker nombra al oro como `GOLD` o al Nasdaq como `USTEC` / `NAS100` / `US100`, úsalos directamente: `python bot_scalp_retest_mt5.py --symbols GOLD EURUSD USDJPY USTEC`).*
 
 ### C. Modo 24 Horas (`--force`)
 Si deseas que el bot busque entradas y opere a cualquier hora del día (por ejemplo en sesión asiática o tarde de NY):
 ```powershell
-python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY --force
+python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY USA100 --force
 ```
 
 ### D. Ajustar el Riesgo por Operación (`--risk`)
 Para usar un riesgo conservador de 0.5% (0.005) o 1% (0.01) de tu balance:
 ```powershell
-python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY --risk 0.005
+python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY USA100 --risk 0.005
 ```
 
 ---
@@ -134,5 +141,25 @@ Si el archivo no existe en la carpeta, el bot recurre inmediatamente a los valor
   - Pausa la operativa 30 minutos antes y después de eventos de impacto Rojo.
   - Bloqueo total los viernes de NFP (07:00 AM a 08:30 AM GMT-6) y ventana matutina de datos USA (07:20 a 07:50 AM).
   - Cancela preventivamente órdenes límite pendientes si se avecina un evento de alto impacto.
-* **Filtro de Spread Dinámico MT5:** Bloquea entradas si el spread se ensancha por encima del límite tolerable (35 puntos en Oro, 20 en EURUSD, 22 en USDJPY).
+* **Filtro de Spread Dinámico MT5:** Bloquea entradas si el spread se ensancha por encima del límite tolerable (35 puntos en Oro, 20 en EURUSD, 22 en USDJPY, 250 puntos en Nasdaq).
 * **Anti-Repintado:** Todas las detecciones estructurales (1H, 15M y 1M) se evalúan sobre la vela cerrada previa (`iloc[-2]`), impidiendo señales erráticas de mechas vivas.
+
+---
+
+## 8. Sistema de Logging Dual y Auditoría Estructurada (`logs/`)
+
+El bot incluye el módulo centralizado `bot_logger.py`, el cual garantiza que ningún dato o decisión algorítmica se pierda si la terminal se cierra o reinicia:
+
+1. **Archivo de Registro Diario (`logs/scalp_retest_YYYY-MM-DD.log`):**
+   - Captura en tiempo real todo lo que se imprime en consola con fecha y hora exacta (`[YYYY-MM-DD HH:MM:SS]`).
+   - Registra barridas detectadas, confirmaciones CHoCH, precios Fibo calculados y respuestas de MT5.
+2. **Bitácora Estructurada de Trades (`logs/scalp_retest_trades.csv`):**
+   - Archivo CSV con columnas estandarizadas:
+     `timestamp,symbol,magic,event_type,ticket,order_type,price,sl,tp,lots,risk_dist,spread,pnl,reason`
+   - Registra eventos clave: `ORDER_PENDING`, `ORDER_FILLED`, `ORDER_CANCELLED`, `ORDER_BLOCKED`.
+   - Listo para abrirse en Microsoft Excel o cargarse en scripts de análisis de rendimiento.
+3. **Desactivación Opcional (`--no-file-log`):**
+   - Si no deseas que se escriba en disco:
+     ```powershell
+     python bot_scalp_retest_mt5.py --symbols XAUUSD EURUSD USDJPY USA100 --no-file-log
+     ```

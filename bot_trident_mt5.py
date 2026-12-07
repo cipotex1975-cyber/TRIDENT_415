@@ -23,6 +23,7 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from bot_logger import BotLogger
 from news_filter import EconomicCalendar, is_spread_acceptable
 
 load_dotenv()
@@ -43,7 +44,8 @@ SESSIONS_GMT6 = [
 ]
 
 # Configuración por defecto TRIDENT 415
-MAGIC_NUMBER = 415002
+# Instancia global del logger y auditor
+bot_logger: BotLogger = None
 PIVOT_LEN_4H = 5
 ATR_MULT_ZONE = 0.5
 MAX_ZONES = 6
@@ -263,6 +265,14 @@ def cancel_expired_pending_orders():
                 res = mt5.order_send(request)
                 if res.retcode == mt5.TRADE_RETCODE_DONE:
                     print(f"[{datetime.now().strftime('%H:%M:%S')}] ⏱️ Orden pendiente #{ord.ticket} ({ord.symbol}) cancelada por timeout (> {PENDING_TIMEOUT_MINUTES}m).")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=ord.symbol,
+                            event_type="ORDER_CANCELLED",
+                            ticket=ord.ticket,
+                            reason=f"Timeout > {PENDING_TIMEOUT_MINUTES}m",
+                            magic=MAGIC_NUMBER,
+                        )
                     send_telegram(
                         f"⏱️ <b>TRIDENT 415 — Orden Pendiente Cancelada</b>\n"
                         f"Símbolo: {ord.symbol} | Ticket: #{ord.ticket}\n"
@@ -357,6 +367,20 @@ def execute_trident_order(symbol: str, order_direction: str, limit_price: float,
             f"<i>Sincronía 4H S/R -> 15M Wick Trap -> 5M Break.</i>"
         )
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: {desc_order} {lot}L @ {exec_price} enviado con éxito! Ticket #{result.order}")
+        if bot_logger:
+            bot_logger.trade_event(
+                symbol=symbol,
+                event_type="ORDER_PENDING" if action_type == mt5.TRADE_ACTION_PENDING else "ORDER_FILLED",
+                ticket=result.order,
+                order_type=order_direction,
+                price=exec_price,
+                sl=sl,
+                tp=tp,
+                lots=lot,
+                risk_dist=risk_dist,
+                reason=desc_order,
+                magic=MAGIC_NUMBER,
+            )
         send_telegram(msg, chart_bytes)
         return True
     else:
@@ -523,7 +547,11 @@ def main():
     parser.add_argument("--symbols", nargs="+", default=["XAUUSD", "USDCHF", "USDJPY", "AUDUSD", "USDCAD"], help="Lista de símbolos MT5")
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de horarios Londres/NY")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
+    parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado automático de archivo log en disco")
     args = parser.parse_args()
+
+    global bot_logger
+    bot_logger = BotLogger(bot_name="trident", enable_tee=(not args.no_file_log))
 
     global economic_cal
     economic_cal = None

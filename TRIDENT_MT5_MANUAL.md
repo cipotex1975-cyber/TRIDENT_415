@@ -66,3 +66,21 @@ python bot_trident_mt5.py --symbols GOLD USDCHF USDJPY AUDUSD USDCAD --force
    - **Filtro de Spread:** Bloquea entradas si el spread en MT5 se amplía de forma anómala durante publicaciones económicas.
    - Se puede desactivar con la bandera `--no-news-filter` si se desea operar sin restricciones.
    - Lotaje calculado automáticamente según tu balance real para arriesgar el 1% (`RISK_PCT`).
+
+---
+
+## 5. Sistema de Logging Dual y Auditoría (`logs/`)
+
+TRIDENT 415 integra el módulo `bot_logger.py` para asegurar persistencia y auditoría de operaciones:
+
+1. **Registro Diario en Texto (`logs/trident_YYYY-MM-DD.log`):**  
+   Guarda segundo a segundo todas las impresiones de consola, zonas 4H detectadas, rechazos de mecha 15M y eventos de MT5.
+2. **Bitácora de Trades en CSV (`logs/trident_trades.csv`):**  
+   Registra orden por orden:
+   `timestamp,symbol,magic,event_type,ticket,order_type,price,sl,tp,lots,risk_dist,spread,pnl,reason`
+   Eventos auditados: `ORDER_PENDING`, `ORDER_FILLED`, `ORDER_CANCELLED`, `ORDER_BLOCKED`.
+3. **Desactivar Guardado en Disco:**  
+   Usa la bandera `--no-file-log`:
+   ```powershell
+   python bot_trident_mt5.py --symbols XAUUSD USDCHF USDJPY --no-file-log
+   ```

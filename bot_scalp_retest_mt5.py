@@ -21,6 +21,7 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from bot_logger import BotLogger
 from news_filter import EconomicCalendar, is_spread_acceptable
 
 load_dotenv()
@@ -33,14 +34,18 @@ except ImportError:
 # Zona horaria El Salvador (GMT-6)
 EL_SALVADOR_TZ = timezone(timedelta(hours=-6))
 
-# Horarios de alta liquidez: Londres y Nueva York (GMT-6)
+# Horarios de alta liquidez (GMT-6):
+# Forex & Metales: Londres y Nueva York
 SESSIONS_GMT6 = [
     (dtime(1, 30), dtime(4, 30)),   # Londres
     (dtime(6, 30), dtime(11, 30)),  # Nueva York
 ]
+# Índices de EE.UU. (Wall Street Cash Session)
+WALL_STREET_SESSION_GMT6 = (dtime(7, 30), dtime(13, 30))  # 09:30 AM a 03:30 PM ET
 
 # Configuración base por defecto
-MAGIC_NUMBER = 415002  # Magic number exclusivo para estrategia con Retesteo
+# Instancia global del logger y auditor
+bot_logger: BotLogger = None
 DEFAULT_LOOKBACK = 30
 DEFAULT_MAX_WAIT = 8
 DEFAULT_RR = 1.5
@@ -64,8 +69,20 @@ def send_telegram(msg: str):
         print(f"[Telegram Error] {e}")
 
 
-def in_session(dt: datetime) -> bool:
+def is_us_index(symbol: str) -> bool:
+    """Detecta si el símbolo corresponde a un índice bursátil de EE.UU."""
+    sym = symbol.replace("/", "").replace(".", "").upper()
+    return any(k in sym for k in ["USA100", "USTEC", "NAS100", "US100", "NAS", "NQ", "USA500", "US500", "SPX500", "USA30", "US30", "DJI"])
+
+
+def in_session(dt: datetime, symbol: str = None) -> bool:
     t = dt.time()
+    if symbol and is_us_index(symbol):
+        # Sesión de Wall Street (07:30 a 13:30 GMT-6)
+        s_start, s_end = WALL_STREET_SESSION_GMT6
+        return s_start <= t <= s_end
+
+    # Sesiones Londres y Nueva York para Forex y Metales
     for s_start, s_end in SESSIONS_GMT6:
         if s_start <= t <= s_end:
             return True
@@ -76,12 +93,18 @@ def load_retest_symbol_config(symbol: str) -> dict:
     """Carga configuración óptima desde config_scalp_retest_<SYMBOL>.json si existe."""
     sym_clean = symbol.replace("/", "").replace(".", "").upper()
     
-    # Manejar sinónimos comunes (ej. GOLD y XAUUSD)
+    # Manejar sinónimos comunes (ej. GOLD/XAUUSD, USA100/USTEC/NAS100)
     candidates = [
         f"config_scalp_retest_{sym_clean}.json",
         f"config_scalp_retest_{'XAUUSD' if 'GOLD' in sym_clean else sym_clean}.json",
         f"config_scalp_retest_{'GOLD' if 'XAUUSD' in sym_clean else sym_clean}.json"
     ]
+    if is_us_index(sym_clean):
+        candidates.extend([
+            "config_scalp_retest_USA100.json",
+            "config_scalp_retest_USTEC.json",
+            "config_scalp_retest_NAS100.json"
+        ])
 
     defaults = {
         "rr_ratio": DEFAULT_RR,
@@ -121,11 +144,13 @@ def load_retest_symbol_config(symbol: str) -> dict:
 
     # Fallback predeterminado según el par
     if "XAU" in sym_clean or "GOLD" in sym_clean:
-        defaults.update({"rr_ratio": 2.0, "pullback_pct": 0.38})
+        defaults.update({"rr_ratio": 2.0, "pullback_pct": 0.38, "max_choch_wait": 10})
     elif "JPY" in sym_clean:
-        defaults.update({"rr_ratio": 1.8, "pullback_pct": 0.38})
+        defaults.update({"rr_ratio": 1.8, "pullback_pct": 0.38, "max_choch_wait": 8})
     elif "EUR" in sym_clean:
-        defaults.update({"rr_ratio": 1.3, "pullback_pct": 0.50})
+        defaults.update({"rr_ratio": 1.3, "pullback_pct": 0.50, "max_choch_wait": 8})
+    elif is_us_index(sym_clean):
+        defaults.update({"rr_ratio": 2.0, "pullback_pct": 0.50, "max_choch_wait": 10, "max_pullback_wait": 8, "sl_atr_mult": 0.3})
 
     print(f"[Config] {symbol}: Usando configuración por defecto calibrada -> R:R 1:{defaults['rr_ratio']} | Pullback: {int(defaults['pullback_pct']*100)}%")
     return defaults
@@ -223,6 +248,20 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
 
     if dry_run:
         print(f"\n[DRY-RUN] Simulación de orden: {mode_desc} en {symbol} | Lote: {lot} | Precio: {price_to_send} | SL: {sl} | TP: {tp}")
+        if bot_logger:
+            bot_logger.trade_event(
+                symbol=symbol,
+                event_type="ORDER_PENDING_DRY",
+                ticket=999999,
+                order_type=order_type,
+                price=price_to_send,
+                sl=sl,
+                tp=tp,
+                lots=lot,
+                risk_dist=risk_dist,
+                reason=f"DRY-RUN Retesteo {int(pullback_pct*100)}%",
+                magic=MAGIC_NUMBER,
+            )
         return {"ticket": 999999, "type": order_type, "entry": price_to_send, "sl": sl, "tp": tp, "lot": lot, "placed_time": datetime.now(), "is_dry": True}
 
     request = {
@@ -249,6 +288,21 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
         ticket = result.order
         now_str = datetime.now().strftime("%H:%M:%S")
         print(f"[{now_str}] ✓ ORDEN REGISTRADA: {mode_desc} {symbol} #{ticket} {lot}L @ {price_to_send} | SL: {sl} | TP: {tp}")
+
+        if bot_logger:
+            bot_logger.trade_event(
+                symbol=symbol,
+                event_type="ORDER_PENDING" if action == mt5.TRADE_ACTION_PENDING else "ORDER_FILLED",
+                ticket=ticket,
+                order_type=order_type,
+                price=price_to_send,
+                sl=sl,
+                tp=tp,
+                lots=lot,
+                risk_dist=risk_dist,
+                reason=f"Retesteo Fibo {int(pullback_pct*100)}%",
+                magic=MAGIC_NUMBER,
+            )
 
         msg = (
             f"🎯 <b>SCALP-SURFER SMC — Orden Límite Retesteo</b>\n"
@@ -284,6 +338,8 @@ def cancel_pending_order(ticket: int, symbol: str, reason: str, dry_run: bool = 
     """Cancela una orden pendiente que expiró o cuya estructura se invalidó."""
     if dry_run:
         print(f"[DRY-RUN] Cancelación simulada de orden #{ticket} en {symbol} ({reason})")
+        if bot_logger:
+            bot_logger.trade_event(symbol=symbol, event_type="ORDER_CANCELLED_DRY", ticket=ticket, reason=reason, magic=MAGIC_NUMBER)
         return True
 
     request = {
@@ -296,6 +352,8 @@ def cancel_pending_order(ticket: int, symbol: str, reason: str, dry_run: bool = 
         print(f"[{now_str}] ✕ Orden límite #{ticket} en {symbol} cancelada ({reason}).")
         msg = f"⏳ <b>Orden Límite #{ticket} Cancelada ({symbol})</b>\nMotivo: <i>{reason}</i>"
         send_telegram(msg)
+        if bot_logger:
+            bot_logger.trade_event(symbol=symbol, event_type="ORDER_CANCELLED", ticket=ticket, reason=reason, magic=MAGIC_NUMBER)
         return True
     return False
 
@@ -352,6 +410,8 @@ def monitor_pending_order(symbol: str, sym_state: dict, dry_run: bool = False):
         if filled:
             print(f"[{datetime.now().strftime('%H:%M:%S')}] ⚡ ¡ORDEN RETESTEO #{ticket} LLENADA! Posición activa en {symbol}.")
             send_telegram(f"⚡ <b>Orden #{ticket} Ejecutada en MT5</b>\nPosición activa en <b>{symbol}</b>.")
+            if bot_logger:
+                bot_logger.trade_event(symbol=symbol, event_type="ORDER_FILLED", ticket=ticket, reason="Orden límite ejecutada a mercado", magic=MAGIC_NUMBER)
             sym_state["last_trade_time"] = datetime.now()
         sym_state["active_limit_order"] = None
 
@@ -572,12 +632,16 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
 def main():
     global RISK_PCT
     parser = argparse.ArgumentParser(description="Bot Scalp-Surfer SMC Auto-Execution con Retesteo Post-CHoCH (MT5)")
-    parser.add_argument("--symbols", nargs="+", default=["XAUUSD", "EURUSD", "USDJPY"], help="Lista de símbolos a operar en MT5")
+    parser.add_argument("--symbols", nargs="+", default=["XAUUSD", "EURUSD", "USDJPY", "USA100"], help="Lista de símbolos a operar en MT5")
     parser.add_argument("--risk", type=float, default=RISK_PCT, help="Riesgo porcentual por trade (ej. 0.01 para 1 por ciento)")
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de sesiones de horario Londres/NY")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin enviar órdenes reales a MT5")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
+    parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado automático de archivo log en disco")
     args = parser.parse_args()
+
+    global bot_logger
+    bot_logger = BotLogger(bot_name="scalp_retest", enable_tee=(not args.no_file_log))
 
     RISK_PCT = args.risk
 
@@ -633,11 +697,9 @@ def main():
     try:
         while True:
             now_sv = datetime.now(EL_SALVADOR_TZ)
-            if args.force or in_session(now_sv):
-                for sym in args.symbols:
+            for sym in args.symbols:
+                if args.force or in_session(now_sv, sym):
                     analyze_symbol(sym, state, args.dry_run)
-            else:
-                pass  # Fuera de sesión
 
             time.sleep(2)  # Escaneo cada 2 segundos
     except KeyboardInterrupt:

@@ -11,11 +11,17 @@ echo.
 cd /d "%~dp0"
 
 :: Verificar que Python este disponible
-where py >nul 2>nul
+:: Intentar forzar Python 3.12 (compatible con MetaTrader5)
+py -3.12 --version >nul 2>nul
 if %ERRORLEVEL% EQU 0 (
-    set PY_CMD=py
+    set PY_CMD=py -3.12
 ) else (
-    set PY_CMD=python
+    where py >nul 2>nul
+    if %ERRORLEVEL% EQU 0 (
+        set PY_CMD=py
+    ) else (
+        set PY_CMD=python
+    )
 )
 
 %PY_CMD% .\bot_judas_mt5.py --symbols EURUSD AUDUSD

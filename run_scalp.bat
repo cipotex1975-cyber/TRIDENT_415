@@ -1,0 +1,26 @@
+@echo off
+title BOT SCALP-SURFER SMC - MT5 [USA100 XAUUSD AUDUSD]
+color 0A
+echo ============================================================
+echo      BOT SCALP-SURFER SMC - RETESTEO POST-CHOCH (M1)
+echo   Horario Wall Street: 07:30 AM - 01:30 PM GMT-6 (USA100)
+echo   Horario NY Forex:    06:30 AM - 11:30 AM GMT-6 (AUDUSD)
+echo   Activos: USA100 ^| XAUUSD ^| AUDUSD (PF 1.27)
+echo ============================================================
+echo.
+cd /d "%~dp0"
+
+where py >nul 2>nul
+if %ERRORLEVEL% EQU 0 (
+    set PY_CMD=py
+) else (
+    set PY_CMD=python
+)
+
+%PY_CMD% .\bot_scalp_retest_mt5.py --symbols USA100 XAUUSD AUDUSD
+
+if %ERRORLEVEL% NEQ 0 (
+    echo.
+    echo [ERROR] El bot finalizo con errores.
+    pause
+)

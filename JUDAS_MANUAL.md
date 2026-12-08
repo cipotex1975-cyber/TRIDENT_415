@@ -2,7 +2,7 @@
 ### Estrategia Cuantitativa de Barrida de Liquidez Asiática y Expansión Institucional
 **Identificador MT5 (Magic Number):** `415003`  
 **Temporalidad:** 1 Minuto (M1) con cálculo de contexto en 1 Hora (H1)  
-**Activos Clave Validados:** `EURUSD` (Forex) y `DEU40` / `DAX40` (Índice Europeo)  
+**Activos Clave Validados:** `EURUSD`, `AUDUSD` (Forex) y `DEU40` / `DAX40` (Índice Europeo)  
 
 ---
 
@@ -29,6 +29,7 @@ Se evaluó la estrategia sobre datos históricos institucionales de 1 minuto (m�
 | Activo | Total Trades | Win Rate | Profit Factor | Retorno Total | Max Drawdown | Target Mode | Tipo de Entrada |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **EURUSD** | **270** | **46.7%** | **1.54** | **+138.26%** | **10.80%** | **Asia Opposite** | Retesteo (5 velas) |
+| **AUDUSD** | **365** | **48.8%** | **1.44** | **+139.20%** | **13.01%** | **Asia Opposite** | Retesteo (5 velas) |
 | **DEU40 (DAX 40)** | **333** | **34.2%** | **1.10** | **+24.34%** | **17.27%** | **R:R 1:3.0** | Re-entry Directo |
 
 > [!TIP]

@@ -35,11 +35,14 @@ except ImportError:
 EL_SALVADOR_TZ = timezone(timedelta(hours=-6))
 
 # Horarios de alta liquidez (GMT-6):
-# Forex & Metales: Londres y Nueva York
+# Forex & Metales estándar: Londres y Nueva York
 SESSIONS_GMT6 = [
     (dtime(1, 30), dtime(4, 30)),   # Londres
     (dtime(6, 30), dtime(11, 30)),  # Nueva York
 ]
+# Sesión Americana / Nueva York para Forex compartido con Judas (AUDUSD, EURUSD)
+NY_FOREX_SESSION_GMT6 = (dtime(6, 30), dtime(11, 30))
+
 # Índices de EE.UU. (Wall Street Cash Session)
 WALL_STREET_SESSION_GMT6 = (dtime(7, 30), dtime(13, 30))  # 09:30 AM a 03:30 PM ET
 
@@ -82,7 +85,14 @@ def in_session(dt: datetime, symbol: str = None) -> bool:
         s_start, s_end = WALL_STREET_SESSION_GMT6
         return s_start <= t <= s_end
 
-    # Sesiones Londres y Nueva York para Forex y Metales
+    # Si es AUDUSD o EURUSD, operar exclusivamente en NY para evitar solapar con Judas (01:00-03:30)
+    if symbol:
+        sym_clean = symbol.replace("/", "").replace(".", "").upper()
+        if any(pair in sym_clean for pair in ["AUDUSD", "EURUSD"]):
+            s_start, s_end = NY_FOREX_SESSION_GMT6
+            return s_start <= t <= s_end
+
+    # Sesiones Londres y Nueva York para el resto de Forex y Metales
     for s_start, s_end in SESSIONS_GMT6:
         if s_start <= t <= s_end:
             return True

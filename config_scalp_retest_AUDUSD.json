@@ -1,0 +1,23 @@
+{
+    "symbol": "AUD/USD",
+    "clean_symbol": "AUDUSD",
+    "strategy": "SCALP_SURFER_RETEST_PULLBACK",
+    "updated_at": "2026-12-08T16:35:00.000000",
+    "parameters": {
+        "rr_ratio": 2.0,
+        "pullback_pct": 0.50,
+        "lookback_swing": 20,
+        "max_pullback_wait": 8,
+        "max_choch_wait": 8,
+        "sl_atr_mult": 0.2,
+        "cooldown_bars": 15
+    },
+    "performance": {
+        "total_trades": 491,
+        "win_rate": 39.51,
+        "profit_factor": 1.27,
+        "net_return_pct": 135.55,
+        "max_drawdown_pct": 12.35,
+        "score": 45.2
+    }
+}

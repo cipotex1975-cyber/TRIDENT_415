@@ -48,6 +48,7 @@ SYMBOL_MAP = {
     "EURUSD": "EUR-USD",
     "USDJPY": "USD-JPY",
     "GBPUSD": "GBP-USD",
+    "AUDUSD": "AUD-USD",
 }
 
 HEADERS = {

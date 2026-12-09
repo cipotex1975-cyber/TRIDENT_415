@@ -5,7 +5,7 @@ echo ============================================================
 echo         BOT JUDAS SWING - AUTO-EJECUCION MT5 (M1)
 echo   Horario: 01:00 AM - 03:30 AM GMT-6 (Frankfurt / Londres)
 echo   Cierre Pre-NY: 06:00 AM GMT-6
-echo   Pares: EURUSD (PF 1.54) | AUDUSD (PF 1.44) | USDCAD (PF 1.40)
+echo   Pares: EURUSD (PF 1.54) ^| AUDUSD (PF 1.44) ^| USDCAD (PF 1.40)
 echo ============================================================
 echo.
 cd /d "%~dp0"

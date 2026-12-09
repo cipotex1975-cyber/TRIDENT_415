@@ -4,7 +4,7 @@ color 0F
 echo ============================================================
 echo      LANZADOR MAESTRO DE LA FLOTA INSTITUCIONAL MT5
 echo ============================================================
-echo [1/3] Lanzando BOT JUDAS SWING (EURUSD, AUDUSD)...
+echo [1/3] Lanzando BOT JUDAS SWING (EURUSD, AUDUSD, USDCAD)...
 start "BOT JUDAS SWING" "%~dp0run_judas.bat"
 timeout /t 3 /nobreak >nul
 

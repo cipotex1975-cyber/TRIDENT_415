@@ -503,7 +503,7 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
 def main():
     global RISK_PCT, bot_logger
     parser = argparse.ArgumentParser(description="Bot Judas Swing MT5 (Frankfurt & London Opening Sweep)")
-    parser.add_argument("--symbols", nargs="+", default=["EURUSD", "DEU40"], help="Símbolos a operar")
+    parser.add_argument("--symbols", nargs="+", default=["EURUSD", "AUDUSD", "USDCAD"], help="Símbolos a operar")
     parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (ej. 0.01)")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin órdenes reales")
     parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado de archivo log diario")

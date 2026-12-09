@@ -1,0 +1,22 @@
+{
+    "symbol": "USDCAD",
+    "strategy": "JUDAS_SWING_FRANKFURT_LONDON",
+    "updated_at": "2026-12-09T17:45:00.000000",
+    "parameters": {
+        "target_mode": "asia_opposite",
+        "entry_mode": "retest",
+        "sl_atr_mult": 0.3,
+        "min_sweep_atr": 0.2,
+        "max_sweep_atr": 1.5,
+        "rr_ratio": 2.0,
+        "max_wait_retest": 5,
+        "max_asia_range_mult": 2.0
+    },
+    "performance_3y_m1": {
+        "total_trades": 327,
+        "win_rate": 41.90,
+        "profit_factor": 1.40,
+        "net_return_pct": 117.03,
+        "max_drawdown_pct": 13.50
+    }
+}

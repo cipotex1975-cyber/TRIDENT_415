@@ -2,7 +2,7 @@
 ### Estrategia Cuantitativa de Barrida de Liquidez Asiática y Expansión Institucional
 **Identificador MT5 (Magic Number):** `415003`  
 **Temporalidad:** 1 Minuto (M1) con cálculo de contexto en 1 Hora (H1)  
-**Activos Clave Validados:** `EURUSD`, `AUDUSD` (Forex) y `DEU40` / `DAX40` (Índice Europeo)  
+**Activos Clave Validados:** `EURUSD`, `AUDUSD`, `USDCAD` (Forex) y `DEU40` / `DAX40` (Índice Europeo)  
 
 ---
 
@@ -30,12 +30,15 @@ Se evaluó la estrategia sobre datos históricos institucionales de 1 minuto (m�
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **EURUSD** | **270** | **46.7%** | **1.54** | **+138.26%** | **10.80%** | **Asia Opposite** | Retesteo (5 velas) |
 | **AUDUSD** | **365** | **48.8%** | **1.44** | **+139.20%** | **13.01%** | **Asia Opposite** | Retesteo (5 velas) |
+| **USDCAD** | **327** | **41.9%** | **1.40** | **+117.03%** | **13.50%** | **Asia Opposite** | Retesteo (5 velas) |
 | **DEU40 (DAX 40)** | **333** | **34.2%** | **1.10** | **+24.34%** | **17.27%** | **R:R 1:3.0** | Re-entry Directo |
 
 > [!TIP]
 > **Conclusiones Institucionales:**
 > 1. En **EURUSD**, el objetivo óptimo es **Asia Opposite** (buscar la barrida del extremo contrario del rango asiático), logrando un **Profit Factor de 1.54** y más de **+138% de retorno** con un Drawdown de solo **10.8%**.
-> 2. En **DEU40**, las mechas violentas de apertura que antes perjudicaban a los sistemas de tendencia ahora generan **+24.34% de ganancia** con un ratio fijo **1:3.0**, confirmando la robustez de operar *en contra* de la trampa.
+> 2. En **AUDUSD**, replica la misma efectividad con un **Profit Factor de 1.44** y **+139.20% de retorno**.
+> 3. En **USDCAD**, la trampa de apertura europea produce un **Profit Factor de 1.40** y **+117.03% de retorno** con objetivo **Asia Opposite**, capitalizando las manipulaciones institucionales antes de la apertura de Nueva York.
+> 4. En **DEU40**, las mechas violentas de apertura que antes perjudicaban a los sistemas de tendencia ahora generan **+24.34% de ganancia** con un ratio fijo **1:3.0**, confirmando la robustez de operar *en contra* de la trampa.
 
 ---
 
@@ -81,8 +84,8 @@ Todos los horarios están sincronizados con la zona horaria **GMT-6 (El Salvador
 
 ### Parámetros de Ejecución
 ```bash
-# Ejecutar en EURUSD y DEU40 con riesgo del 1%
-py bot_judas_mt5.py --symbols EURUSD DEU40 --risk 0.01
+# Ejecutar en EURUSD, AUDUSD y USDCAD con riesgo del 1%
+py bot_judas_mt5.py --symbols EURUSD AUDUSD USDCAD --risk 0.01
 ```
 
 ### Arquitectura de Convivencia Multibot en MT5

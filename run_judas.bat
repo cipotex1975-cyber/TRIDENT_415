@@ -1,11 +1,11 @@
 @echo off
-title BOT JUDAS SWING - MT5 [EURUSD AUDUSD]
+title BOT JUDAS SWING - MT5 [EURUSD AUDUSD USDCAD]
 color 0B
 echo ============================================================
 echo         BOT JUDAS SWING - AUTO-EJECUCION MT5 (M1)
 echo   Horario: 01:00 AM - 03:30 AM GMT-6 (Frankfurt / Londres)
 echo   Cierre Pre-NY: 06:00 AM GMT-6
-echo   Pares: EURUSD (PF 1.54) ^| AUDUSD (PF 1.44)
+echo   Pares: EURUSD (PF 1.54) | AUDUSD (PF 1.44) | USDCAD (PF 1.40)
 echo ============================================================
 echo.
 cd /d "%~dp0"
@@ -24,7 +24,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_judas_mt5.py --symbols EURUSD AUDUSD
+%PY_CMD% .\bot_judas_mt5.py --symbols EURUSD AUDUSD USDCAD
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

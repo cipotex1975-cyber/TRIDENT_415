@@ -1,11 +1,11 @@
 @echo off
-title BOT SCALP-SURFER SMC - MT5 [USA100 XAUUSD AUDUSD]
+title BOT SCALP-SURFER SMC - MT5 [USNDAQ100 GOLD AUDUSD]
 color 0A
 echo ============================================================
 echo      BOT SCALP-SURFER SMC - RETESTEO POST-CHOCH (M1)
-echo   Horario Wall Street: 07:30 AM - 01:30 PM GMT-6 (USA100)
+echo   Horario Wall Street: 07:30 AM - 01:30 PM GMT-6 (USNDAQ100)
 echo   Horario NY Forex:    06:30 AM - 11:30 AM GMT-6 (AUDUSD)
-echo   Activos: USA100 ^| GOLD ^| AUDUSD (PF 1.27)
+echo   Activos: USNDAQ100 ^| GOLD ^| AUDUSD (PF 1.27)
 echo ============================================================
 echo.
 cd /d "%~dp0"
@@ -23,7 +23,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_scalp_retest_mt5.py --symbols USA100 GOLD AUDUSD
+%PY_CMD% .\bot_scalp_retest_mt5.py --symbols USNDAQ100 GOLD AUDUSD
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

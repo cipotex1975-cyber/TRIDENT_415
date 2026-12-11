@@ -1,0 +1,23 @@
+{
+  "symbol": "USNDAQ100",
+  "lookback_4h": 180,
+  "zone_atr_mult": 1.0,
+  "zone_tolerance": 0.1,
+  "wick_ratio_15m": 2.2,
+  "limit_retrace": 0.38,
+  "rr_ratio": 2.5,
+  "sl_buffer_atr": 0.8,
+  "valid_window_5m": 6,
+  "limit_activation_window": 6,
+  "cooldown_minutes": 120,
+  "stats": {
+    "win_rate": 40.0,
+    "profit_factor": 1.67,
+    "net_r": 10.0,
+    "trades": 25,
+    "max_drawdown_pct": 3.94,
+    "trades_per_month": 2.08,
+    "months_evaluated": 12
+  },
+  "optimized_at": "2026-12-10 20:19:53"
+}

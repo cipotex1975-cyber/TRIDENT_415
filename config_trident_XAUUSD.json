@@ -1,0 +1,23 @@
+{
+  "symbol": "GOLD",
+  "lookback_4h": 180,
+  "zone_atr_mult": 1.0,
+  "zone_tolerance": 0.1,
+  "wick_ratio_15m": 1.3,
+  "limit_retrace": 0.4,
+  "rr_ratio": 2.5,
+  "sl_buffer_atr": 0.6,
+  "valid_window_5m": 6,
+  "limit_activation_window": 6,
+  "cooldown_minutes": 120,
+  "stats": {
+    "win_rate": 41.9,
+    "profit_factor": 1.81,
+    "net_r": 14.5,
+    "trades": 31,
+    "max_drawdown_pct": 4.02,
+    "trades_per_month": 2.58,
+    "months_evaluated": 12
+  },
+  "optimized_at": "2026-12-10 20:19:06"
+}

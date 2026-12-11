@@ -9,24 +9,41 @@ Magic Number: 415002
 
 import argparse
 import io
+import json
 import os
 import sys
 import time
 from datetime import datetime, time as dtime, timedelta, timezone
 from typing import Optional
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-import requests
-from dotenv import load_dotenv
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ImportError:
+    plt = None
+
+try:
+    import numpy as np
+    import pandas as pd
+except ImportError:
+    np = None
+    pd = None
+
+try:
+    import requests
+except ImportError:
+    requests = None
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv():
+        pass
 
 from bot_logger import BotLogger
 from news_filter import EconomicCalendar, is_spread_acceptable
-
-load_dotenv()
 
 # MetaTrader 5 import con manejo de error amigable
 try:
@@ -47,9 +64,9 @@ SESSIONS_GMT6 = [
 MAGIC_NUMBER = 415001  # Magic number exclusivo para TRIDENT 415 (4H/15M/5M)
 bot_logger: BotLogger = None
 PIVOT_LEN_4H = 5
-ATR_MULT_ZONE = 0.5
+ATR_MULT_ZONE = 0.8
 MAX_ZONES = 6
-WICK_RATIO = 2.5
+WICK_RATIO = 1.5
 VALID_WINDOW_5M = 6
 RR_RATIO = 2.0
 SL_BUFFER_ATR = 0.8
@@ -57,6 +74,53 @@ LIMIT_RETRACE = 0.40          # Entrada al 40% de retroceso
 PENDING_TIMEOUT_MINUTES = 30  # Cancelar Buy/Sell Limit tras 30 min (6 velas 5M)
 COOLDOWN_MINUTES = 120        # Cooldown por símbolo tras señal
 RISK_PCT = float(os.getenv("RISK_PCT", "0.01"))
+
+DEFAULT_CONFIG = {
+    "lookback_4h": 250,
+    "zone_atr_mult": 0.8,
+    "zone_tolerance": 0.15,
+    "wick_ratio_15m": 1.5,
+    "limit_retrace": 0.40,
+    "rr_ratio": 2.0,
+    "sl_buffer_atr": 0.8,
+    "valid_window_5m": 6,
+    "pending_timeout_minutes": 30,
+    "cooldown_minutes": 120,
+}
+
+
+def load_trident_symbol_config(symbol: str) -> dict:
+    """Carga configuración óptima desde config_trident_<SYMBOL>.json si existe, o devuelve valores por defecto."""
+    sym_clean = symbol.replace("/", "").replace("_", "").replace(".", "").upper()
+    config_file = f"config_trident_{sym_clean}.json"
+
+    cfg = dict(DEFAULT_CONFIG)
+    cfg["symbol"] = symbol
+    cfg["is_optimized"] = False
+    cfg["stats"] = None
+
+    if os.path.exists(config_file):
+        try:
+            with open(config_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                params = data.get("parameters", data)
+                cfg["lookback_4h"] = int(params.get("lookback_4h", DEFAULT_CONFIG["lookback_4h"]))
+                cfg["zone_atr_mult"] = float(params.get("zone_atr_mult", DEFAULT_CONFIG["zone_atr_mult"]))
+                cfg["zone_tolerance"] = float(params.get("zone_tolerance", DEFAULT_CONFIG["zone_tolerance"]))
+                cfg["wick_ratio_15m"] = float(params.get("wick_ratio_15m", DEFAULT_CONFIG["wick_ratio_15m"]))
+                cfg["limit_retrace"] = float(params.get("limit_retrace", DEFAULT_CONFIG["limit_retrace"]))
+                cfg["rr_ratio"] = float(params.get("rr_ratio", DEFAULT_CONFIG["rr_ratio"]))
+                cfg["sl_buffer_atr"] = float(params.get("sl_buffer_atr", DEFAULT_CONFIG["sl_buffer_atr"]))
+                cfg["valid_window_5m"] = int(params.get("valid_window_5m", DEFAULT_CONFIG["valid_window_5m"]))
+                cfg["pending_timeout_minutes"] = int(params.get("pending_timeout_minutes", params.get("limit_activation_window", 6) * 5))
+                cfg["cooldown_minutes"] = int(params.get("cooldown_minutes", DEFAULT_CONFIG["cooldown_minutes"]))
+                cfg["stats"] = data.get("stats")
+                cfg["is_optimized"] = True
+                return cfg
+        except Exception as e:
+            print(f"[Config Warning] Error al leer {config_file}: {e}. Usando valores por defecto.")
+
+    return cfg
 
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -115,8 +179,12 @@ def calc_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     return tr.rolling(period).mean()
 
 
-def detect_4h_zones(df4h: pd.DataFrame) -> tuple[list[tuple[float, float]], list[tuple[float, float]], int]:
-    """Identifica zonas vivas de Soporte y Resistencia 4H e invalida las penetradas."""
+def detect_4h_zones(
+    df4h: pd.DataFrame,
+    zone_atr_mult: float = 0.8,
+    zone_tolerance: float = 0.15,
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]], int]:
+    """Identifica zonas vivas de Soporte y Resistencia 4H e invalida las penetradas con margen de tolerancia."""
     atr = calc_atr(df4h, 14)
     ema50 = df4h["close"].ewm(span=50, adjust=False).mean()
     res_zones: list[tuple[float, float]] = []
@@ -125,14 +193,18 @@ def detect_4h_zones(df4h: pd.DataFrame) -> tuple[list[tuple[float, float]], list
     n = PIVOT_LEN_4H
     for i in range(n, len(df4h)):
         c4_close = df4h["close"].iloc[i]
-        res_zones = [(b, t) for (b, t) in res_zones if c4_close <= t]
-        sup_zones = [(b, t) for (b, t) in sup_zones if c4_close >= b]
+        cur_atr = atr.iloc[i] if (not np.isnan(atr.iloc[i]) and atr.iloc[i] > 0) else 0.0010
+        tol = zone_tolerance * cur_atr
+
+        # Invalidar zonas penetradas con tolerancia
+        res_zones = [(b, t) for (b, t) in res_zones if c4_close <= (t + tol)]
+        sup_zones = [(b, t) for (b, t) in sup_zones if c4_close >= (b - tol)]
 
         piv_i = i - n
         if piv_i >= n:
-            cur_atr = atr.iloc[piv_i]
-            if not np.isnan(cur_atr):
-                half_w = cur_atr * ATR_MULT_ZONE * 0.5
+            piv_atr = atr.iloc[piv_i]
+            if not np.isnan(piv_atr) and piv_atr > 0:
+                half_w = piv_atr * zone_atr_mult * 0.5
                 if df4h["high"].iloc[piv_i] == df4h["high"].iloc[piv_i - n : piv_i + n + 1].max():
                     res_zones.append((df4h["high"].iloc[piv_i] - half_w, df4h["high"].iloc[piv_i] + half_w))
                 if df4h["low"].iloc[piv_i] == df4h["low"].iloc[piv_i - n : piv_i + n + 1].min():
@@ -157,6 +229,8 @@ def generate_chart(
     tp: Optional[float] = None,
 ) -> Optional[bytes]:
     """Genera gráfico en memoria con estilo trading dark theme."""
+    if plt is None or df is None or df.empty:
+        return None
     try:
         sub = df.tail(35).reset_index(drop=True)
         fig, ax = plt.subplots(figsize=(10, 5), dpi=130)
@@ -244,17 +318,21 @@ def calculate_lot_size(symbol: str, risk_cash: float, risk_dist: float) -> float
     return round(lot, 2)
 
 
-def cancel_expired_pending_orders():
+def cancel_expired_pending_orders(configs: Optional[dict] = None):
     """Cancela órdenes pendientes Limit que superen el tiempo límite sin ser activadas."""
     orders = mt5.orders_get()
     if not orders:
         return
 
     now_ts = datetime.now().timestamp()
-    timeout_sec = PENDING_TIMEOUT_MINUTES * 60
 
     for ord in orders:
         if ord.magic == MAGIC_NUMBER:
+            timeout_m = PENDING_TIMEOUT_MINUTES
+            if configs and ord.symbol in configs:
+                timeout_m = configs[ord.symbol].get("pending_timeout_minutes", PENDING_TIMEOUT_MINUTES)
+            timeout_sec = timeout_m * 60
+
             order_time = ord.time_setup
             if (now_ts - order_time) >= timeout_sec:
                 request = {
@@ -264,23 +342,32 @@ def cancel_expired_pending_orders():
                 }
                 res = mt5.order_send(request)
                 if res.retcode == mt5.TRADE_RETCODE_DONE:
-                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⏱️ Orden pendiente #{ord.ticket} ({ord.symbol}) cancelada por timeout (> {PENDING_TIMEOUT_MINUTES}m).")
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⏱️ Orden pendiente #{ord.ticket} ({ord.symbol}) cancelada por timeout (> {timeout_m}m).")
                     if bot_logger:
                         bot_logger.trade_event(
                             symbol=ord.symbol,
                             event_type="ORDER_CANCELLED",
                             ticket=ord.ticket,
-                            reason=f"Timeout > {PENDING_TIMEOUT_MINUTES}m",
+                            reason=f"Timeout > {timeout_m}m",
                             magic=MAGIC_NUMBER,
                         )
                     send_telegram(
                         f"⏱️ <b>TRIDENT 415 — Orden Pendiente Cancelada</b>\n"
                         f"Símbolo: {ord.symbol} | Ticket: #{ord.ticket}\n"
-                        f"Motivo: No se activó el retroceso en {PENDING_TIMEOUT_MINUTES} min."
+                        f"Motivo: No se activó el retroceso en {timeout_m} min."
                     )
 
 
-def execute_trident_order(symbol: str, order_direction: str, limit_price: float, sl: float, tp: float, chart_bytes: Optional[bytes] = None):
+def execute_trident_order(
+    symbol: str,
+    order_direction: str,
+    limit_price: float,
+    sl: float,
+    tp: float,
+    rr_ratio: float = 2.0,
+    limit_retrace: float = 0.40,
+    chart_bytes: Optional[bytes] = None,
+):
     """Coloca orden pendiente Limit en MT5 o entra a mercado si el precio ya está en zona."""
     sym_info = mt5.symbol_info(symbol)
     if not sym_info:
@@ -317,7 +404,7 @@ def execute_trident_order(symbol: str, order_direction: str, limit_price: float,
             order_type = mt5.ORDER_TYPE_BUY_LIMIT
             action_type = mt5.TRADE_ACTION_PENDING
             exec_price = limit_price
-            desc_order = f"BUY LIMIT (Retroceso {int(LIMIT_RETRACE * 100)}%)"
+            desc_order = f"BUY LIMIT (Retroceso {int(limit_retrace * 100)}%)"
     else:
         current_price = tick.bid
         # Si el precio actual ya subió a o por encima de la entrada límite, ejecutar a mercado
@@ -330,7 +417,7 @@ def execute_trident_order(symbol: str, order_direction: str, limit_price: float,
             order_type = mt5.ORDER_TYPE_SELL_LIMIT
             action_type = mt5.TRADE_ACTION_PENDING
             exec_price = limit_price
-            desc_order = f"SELL LIMIT (Retroceso {int(LIMIT_RETRACE * 100)}%)"
+            desc_order = f"SELL LIMIT (Retroceso {int(limit_retrace * 100)}%)"
 
     request = {
         "action": action_type,
@@ -361,7 +448,7 @@ def execute_trident_order(symbol: str, order_direction: str, limit_price: float,
             f"📦 <b>Lote:</b> {lot:.2f} | 💵 <b>Riesgo:</b> ${risk_cash:.2f} ({RISK_PCT*100:.1f}%)\n"
             f"📍 <b>Precio Orden:</b> {exec_price}\n"
             f"🛑 <b>Stop Loss:</b> {sl}\n"
-            f"🏆 <b>Take Profit:</b> {tp} (R:R 1:{RR_RATIO:.1f})\n"
+            f"🏆 <b>Take Profit:</b> {tp} (R:R 1:{rr_ratio:.1f})\n"
             f"🆔 <b>Ticket MT5:</b> #{result.order}\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"<i>Sincronía 4H S/R -> 15M Wick Trap -> 5M Break.</i>"
@@ -388,8 +475,11 @@ def execute_trident_order(symbol: str, order_direction: str, limit_price: float,
         return False
 
 
-def analyze_symbol(symbol: str, state: dict):
-    """Motor de análisis de 3 marcos temporales (4H -> 15M -> 5M) para MT5."""
+def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
+    """Motor de análisis de 3 marcos temporales (4H -> 15M -> 5M) para MT5 usando configuración por símbolo."""
+    if cfg is None:
+        cfg = DEFAULT_CONFIG
+
     if symbol not in state:
         state[symbol] = {
             "last_15m_time": None,
@@ -407,7 +497,7 @@ def analyze_symbol(symbol: str, state: dict):
 
     sym_state = state[symbol]
 
-    # Verificar si ya existe posición o límite abierta con Magic 415002
+    # Verificar si ya existe posición o límite abierta con Magic 415001
     positions = mt5.positions_get(symbol=symbol)
     if positions:
         for pos in positions:
@@ -420,9 +510,10 @@ def analyze_symbol(symbol: str, state: dict):
             if ord.magic == MAGIC_NUMBER:
                 return
 
-    # Cooldown tras operación previa
+    # Cooldown tras operación previa (configurado por símbolo)
+    cooldown_m = cfg.get("cooldown_minutes", COOLDOWN_MINUTES)
     if sym_state["last_trade_time"]:
-        if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (COOLDOWN_MINUTES * 60):
+        if (datetime.now() - sym_state["last_trade_time"]).total_seconds() < (cooldown_m * 60):
             return
 
     # 0. Filtro de Noticias de Alto Impacto (NFP, CPI, FOMC, etc.)
@@ -449,10 +540,16 @@ def analyze_symbol(symbol: str, state: dict):
                 return
 
     # 1. Macro 4H: Zonas S/R y Tendencia EMA 50 (refrescar cada 30 min)
+    lookback_4h = cfg.get("lookback_4h", 250)
+    zone_atr_mult = cfg.get("zone_atr_mult", 0.8)
+    zone_tolerance = cfg.get("zone_tolerance", 0.15)
+
     if time.time() - sym_state["last_4h_fetch"] >= 1800 or not sym_state["res_zones"]:
-        df4h = get_rates_df(symbol, mt5.TIMEFRAME_H4, 120)
+        df4h = get_rates_df(symbol, mt5.TIMEFRAME_H4, max(lookback_4h + 30, 150))
         if not df4h.empty and len(df4h) >= 60:
-            sym_state["res_zones"], sym_state["sup_zones"], sym_state["trend_4h"] = detect_4h_zones(df4h)
+            sym_state["res_zones"], sym_state["sup_zones"], sym_state["trend_4h"] = detect_4h_zones(
+                df4h, zone_atr_mult=zone_atr_mult, zone_tolerance=zone_tolerance
+            )
             sym_state["last_4h_fetch"] = time.time()
 
     res_zones = sym_state["res_zones"]
@@ -463,6 +560,7 @@ def analyze_symbol(symbol: str, state: dict):
         return
 
     # 2. Intermedio 15M: Trampa de Mechas (Wick Trap)
+    wick_ratio = cfg.get("wick_ratio_15m", WICK_RATIO)
     df15m = get_rates_df(symbol, mt5.TIMEFRAME_M15, 60)
     if df15m.empty or len(df15m) < 20:
         return
@@ -475,13 +573,13 @@ def analyze_symbol(symbol: str, state: dict):
     bear_rej = (
         trend_4h == -1
         and price_in_zones(c15["low"], c15["high"], res_zones)
-        and upper_wick >= body15 * WICK_RATIO
+        and upper_wick >= body15 * wick_ratio
         and c15["close"] < c15["open"]
     )
     bull_rej = (
         trend_4h == 1
         and price_in_zones(c15["low"], c15["high"], sup_zones)
-        and lower_wick >= body15 * WICK_RATIO
+        and lower_wick >= body15 * wick_ratio
         and c15["close"] > c15["open"]
     )
 
@@ -490,16 +588,16 @@ def analyze_symbol(symbol: str, state: dict):
         if bear_rej:
             sym_state["bear_rej_level"] = c15["high"]
             sym_state["bars_bear"] = 0
-            chart = generate_chart(df15m, symbol, "Rechazo Bajista 15M", res_zones, sup_zones)
-            send_telegram(f"🟠 <b>RECHAZO BAJISTA 15M</b> | {symbol} | Precio: {c15['close']}", chart)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Rechazo Bajista 15M detectado en {c15['high']:.4f}")
+            chart = generate_chart(df15m, symbol, f"Rechazo Bajista 15M (Mecha {wick_ratio}x)", res_zones, sup_zones)
+            send_telegram(f"🟠 <b>RECHAZO BAJISTA 15M</b> | {symbol} | Precio: {c15['close']} (Mecha {wick_ratio}x)", chart)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Rechazo Bajista 15M detectado en {c15['high']:.4f} (Mecha {wick_ratio}x)")
 
         if bull_rej:
             sym_state["bull_rej_level"] = c15["low"]
             sym_state["bars_bull"] = 0
-            chart = generate_chart(df15m, symbol, "Rechazo Alcista 15M", res_zones, sup_zones)
-            send_telegram(f"🔵 <b>RECHAZO ALCISTA 15M</b> | {symbol} | Precio: {c15['close']}", chart)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Rechazo Alcista 15M detectado en {c15['low']:.4f}")
+            chart = generate_chart(df15m, symbol, f"Rechazo Alcista 15M (Mecha {wick_ratio}x)", res_zones, sup_zones)
+            send_telegram(f"🔵 <b>RECHAZO ALCISTA 15M</b> | {symbol} | Precio: {c15['close']} (Mecha {wick_ratio}x)", chart)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Rechazo Alcista 15M detectado en {c15['low']:.4f} (Mecha {wick_ratio}x)")
 
     # 3. Micro 5M: Quiebre de Estructura e Ingreso Limit
     df5m = get_rates_df(symbol, mt5.TIMEFRAME_M5, 60)
@@ -510,41 +608,46 @@ def analyze_symbol(symbol: str, state: dict):
     c5 = df5m.iloc[-2]
     prev5 = df5m.iloc[-3]
 
+    valid_window_5m = cfg.get("valid_window_5m", VALID_WINDOW_5M)
+    limit_retrace = cfg.get("limit_retrace", LIMIT_RETRACE)
+    sl_buffer_atr = cfg.get("sl_buffer_atr", SL_BUFFER_ATR)
+    rr_ratio = cfg.get("rr_ratio", RR_RATIO)
+
     if sym_state["last_5m_time"] != c5["datetime"]:
         sym_state["last_5m_time"] = c5["datetime"]
 
         # Confirmación SHORT
-        if sym_state["bars_bear"] < VALID_WINDOW_5M and sym_state["bear_rej_level"] is not None:
+        if sym_state["bars_bear"] < valid_window_5m and sym_state["bear_rej_level"] is not None:
             sym_state["bars_bear"] += 1
             if c5["close"] < c5["open"] and c5["close"] < prev5["low"]:
-                limit_entry = c5["low"] + (c5["high"] - c5["low"]) * LIMIT_RETRACE
-                sl = sym_state["bear_rej_level"] + (atr5 * SL_BUFFER_ATR if not np.isnan(atr5) else 0)
+                limit_entry = c5["low"] + (c5["high"] - c5["low"]) * limit_retrace
+                sl = sym_state["bear_rej_level"] + (atr5 * sl_buffer_atr if not np.isnan(atr5) else 0)
                 risk = max(sl - limit_entry, 1e-5)
-                tp = limit_entry - risk * RR_RATIO
+                tp = limit_entry - risk * rr_ratio
                 sym_state["bars_bear"] = 999
 
-                chart = generate_chart(df5m, symbol, "Sell Limit 5M", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
-                if execute_trident_order(symbol, "SELL", limit_entry, sl, tp, chart):
+                chart = generate_chart(df5m, symbol, f"Sell Limit 5M (R:R 1:{rr_ratio:.1f})", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
+                if execute_trident_order(symbol, "SELL", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace, chart_bytes=chart):
                     sym_state["last_trade_time"] = datetime.now()
 
         # Confirmación LONG
-        if sym_state["bars_bull"] < VALID_WINDOW_5M and sym_state["bull_rej_level"] is not None:
+        if sym_state["bars_bull"] < valid_window_5m and sym_state["bull_rej_level"] is not None:
             sym_state["bars_bull"] += 1
             if c5["close"] > c5["open"] and c5["close"] > prev5["high"]:
-                limit_entry = c5["high"] - (c5["high"] - c5["low"]) * LIMIT_RETRACE
-                sl = sym_state["bull_rej_level"] - (atr5 * SL_BUFFER_ATR if not np.isnan(atr5) else 0)
+                limit_entry = c5["high"] - (c5["high"] - c5["low"]) * limit_retrace
+                sl = sym_state["bull_rej_level"] - (atr5 * sl_buffer_atr if not np.isnan(atr5) else 0)
                 risk = max(limit_entry - sl, 1e-5)
-                tp = limit_entry + risk * RR_RATIO
+                tp = limit_entry + risk * rr_ratio
                 sym_state["bars_bull"] = 999
 
-                chart = generate_chart(df5m, symbol, "Buy Limit 5M", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
-                if execute_trident_order(symbol, "BUY", limit_entry, sl, tp, chart):
+                chart = generate_chart(df5m, symbol, f"Buy Limit 5M (R:R 1:{rr_ratio:.1f})", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
+                if execute_trident_order(symbol, "BUY", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace, chart_bytes=chart):
                     sym_state["last_trade_time"] = datetime.now()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Bot TRIDENT 415 MT5 Auto-Execution (4H -> 15M -> 5M)")
-    parser.add_argument("--symbols", nargs="+", default=["XAUUSD", "USDCHF", "USDJPY", "AUDUSD", "USDCAD"], help="Lista de símbolos MT5")
+    parser.add_argument("--symbols", nargs="+", default=["AUDUSD", "EURUSD", "DEU40", "GOLD", "USNDAQ100"], help="Lista de símbolos MT5")
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de horarios Londres/NY")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
     parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado automático de archivo log en disco")
@@ -585,20 +688,33 @@ def main():
     else:
         print("Conectado a MT5 (sin datos de cuenta).")
 
+    configs = {sym: load_trident_symbol_config(sym) for sym in args.symbols}
+
     print(f"Símbolos activos : {', '.join(args.symbols)}")
     print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
-    print(f"Ratio R:R        : 1:{RR_RATIO:.1f}")
     print(f"Magic Number     : {MAGIC_NUMBER}")
     print(f"Filtro Noticias  : {'Desactivado (--no-news-filter)' if args.no_news_filter else 'Activo (NFP, CPI, FOMC + Spread Dinámico)'}")
     print("Horario activo   : Londres (01:00-05:00) y NY (06:30-15:00 GMT-6)")
+    print("--------------------------------------------------")
+    print("Perfiles de Configuración Activos:")
+    for sym, cfg in configs.items():
+        if cfg["is_optimized"]:
+            st = cfg["stats"] or {}
+            print(f"  ✓ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x | WR: {st.get('win_rate', 0)}% | PF: {st.get('profit_factor', 0)} | Net: +{st.get('net_r', 0)}R")
+        else:
+            print(f"  ℹ️ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x [Estándar]")
     print("==================================================\n")
 
+    cfg_summary = "\n".join([
+        f"• <b>{sym}</b>: R:R 1:{c['rr_ratio']:.1f} | Lookback {c['lookback_4h']}v | Wick {c['wick_ratio_15m']}x"
+        for sym, c in configs.items()
+    ])
     startup_msg = (
         "🔱 <b>Bot MT5 TRIDENT 415 Iniciado</b>\n"
         f"Conectado a cuenta #{acc_login} | Balance: ${acc_bal:,.2f}\n"
         f"Monitoreando: {', '.join(args.symbols)}\n"
-        f"Esquema: 4H S/R -> 15M Wick Trap -> 5M Limit (RR 1:{RR_RATIO:.1f})\n"
-        f"Magic: {MAGIC_NUMBER} | Timeout Limit: {PENDING_TIMEOUT_MINUTES}m"
+        f"Magic: {MAGIC_NUMBER} | Riesgo: {RISK_PCT*100:.1f}%\n"
+        f"<b>Perfiles activos:</b>\n{cfg_summary}"
     )
     send_telegram(startup_msg)
 
@@ -608,12 +724,12 @@ def main():
             now_sv = datetime.now(EL_SALVADOR_TZ)
 
             # Cancelar órdenes pendientes que hayan expirado
-            cancel_expired_pending_orders()
+            cancel_expired_pending_orders(configs)
 
             # Monitorear según horario de sesión o con --force
             if args.force or in_session(now_sv):
                 for sym in args.symbols:
-                    analyze_symbol(sym, state)
+                    analyze_symbol(sym, state, configs[sym])
             else:
                 pass  # Fuera de sesión Londres / NY
 

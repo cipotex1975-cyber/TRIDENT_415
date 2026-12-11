@@ -5,7 +5,7 @@ echo ============================================================
 echo         BOT TRIDENT 415 - AUTO-EJECUCION MT5
 echo   Estrategia Multi-Temporal: 4H S/R - 15M Wick - 5M Limit
 echo   Horarios: Londres (01:00-05:00) y NY (06:30-15:00 GMT-6)
-echo   Pares: GOLD USDCHF USDJPY USDCAD AUDUSD
+echo   Pares: AUDUSD EURUSD DEU40 GOLD USNDAQ100
 echo ============================================================
 echo.
 cd /d "%~dp0"
@@ -23,7 +23,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_trident_mt5.py --symbols GOLD USDCHF USDJPY USDCAD AUDUSD
+%PY_CMD% .\bot_trident_mt5.py --symbols AUDUSD EURUSD DEU40 GOLD USNDAQ100
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

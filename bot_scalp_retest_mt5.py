@@ -75,7 +75,7 @@ def send_telegram(msg: str):
 def is_us_index(symbol: str) -> bool:
     """Detecta si el símbolo corresponde a un índice bursátil de EE.UU."""
     sym = symbol.replace("/", "").replace(".", "").upper()
-    return any(k in sym for k in ["USA100", "USTEC", "NAS100", "US100", "NAS", "NQ", "USA500", "US500", "SPX500", "USA30", "US30", "DJI"])
+    return any(k in sym for k in ["USA100", "USTEC", "NAS100", "US100", "NAS", "NQ", "USA500", "US500", "SPX500", "USA30", "US30", "DJI", "NDAQ", "USNDAQ", "NASDAQ"])
 
 
 def in_session(dt: datetime, symbol: str = None) -> bool:
@@ -160,7 +160,7 @@ def load_retest_symbol_config(symbol: str) -> dict:
     elif "EUR" in sym_clean:
         defaults.update({"rr_ratio": 1.3, "pullback_pct": 0.50, "max_choch_wait": 8})
     elif is_us_index(sym_clean):
-        defaults.update({"rr_ratio": 2.0, "pullback_pct": 0.50, "max_choch_wait": 10, "max_pullback_wait": 8, "sl_atr_mult": 0.3})
+        defaults.update({"rr_ratio": 2.0, "pullback_pct": 0.618, "max_choch_wait": 10, "max_pullback_wait": 8, "sl_atr_mult": 0.3})
 
     print(f"[Config] {symbol}: Usando configuración por defecto calibrada -> R:R 1:{defaults['rr_ratio']} | Pullback: {int(defaults['pullback_pct']*100)}%")
     return defaults
@@ -200,6 +200,14 @@ def calculate_lot_size(symbol: str, risk_cash: float, risk_dist: float) -> float
     max_lot = sym_info.volume_max if sym_info.volume_max > 0 else 100.0
 
     lot = round(lot / step) * step
+
+    # Límite de seguridad por tamaño de cuenta (Max Lot Cap)
+    # No permitir más de 0.50 lotes por cada 1,000 USD de balance para prevenir desastres por anomalías
+    acc = mt5.account_info() if mt5 else None
+    if acc and acc.balance > 0:
+        safe_max_lot = max(min_lot, round((acc.balance / 1000.0) * 0.50, 2))
+        lot = min(lot, safe_max_lot)
+
     lot = max(min_lot, min(max_lot, lot))
     return round(lot, 2)
 
@@ -214,12 +222,30 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
     if not sym_info.visible:
         mt5.symbol_select(symbol, True)
 
+    digits = sym_info.digits
+    point = sym_info.point or (10 ** -digits)
+    spread_points = sym_info.spread if sym_info.spread else 15
+    stops_level = sym_info.trade_stops_level if sym_info.trade_stops_level else 0
+
+    # Piso de seguridad absoluto para Stop Loss: al menos 5 pips (50 puntos) o 2x spread + stops_level
+    min_sl_points = max(50, stops_level + spread_points * 2)
+    min_sl_dist = min_sl_points * point
+
+    if risk_dist < min_sl_dist:
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [SL FLOOR] {symbol}: SL detectado muy ajustado ({risk_dist:.5f} < mín {min_sl_dist:.5f}). Ampliando SL a distancia segura.")
+        risk_dist = min_sl_dist
+        if order_type == "BUY":
+            sl = entry_price - min_sl_dist
+            tp = entry_price + (min_sl_dist * rr_ratio)
+        else:
+            sl = entry_price + min_sl_dist
+            tp = entry_price - (min_sl_dist * rr_ratio)
+
     account_info = mt5.account_info()
     balance = account_info.balance if account_info else 1000.0
     risk_cash = balance * RISK_PCT
     lot = calculate_lot_size(symbol, risk_cash, risk_dist)
 
-    digits = sym_info.digits
     entry_price = round(entry_price, digits)
     sl = round(sl, digits)
     tp = round(tp, digits)
@@ -611,6 +637,18 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
                 sl = impulse_low - (sl_atr_mult * atr)
                 risk_dist = entry_target - sl
 
+                # Piso de seguridad SL Floor
+                sym_info = mt5.symbol_info(symbol) if mt5 else None
+                point = sym_info.point if sym_info else 0.00001
+                spread_pts = sym_info.spread if sym_info else 15
+                stops_lvl = sym_info.trade_stops_level if sym_info else 0
+                min_sl_pts = max(50, stops_lvl + spread_pts * 2)
+                min_sl_dist = max(0.50 * atr, min_sl_pts * point)
+
+                if risk_dist < min_sl_dist:
+                    sl = entry_target - min_sl_dist
+                    risk_dist = min_sl_dist
+
                 if risk_dist > (0.25 * atr):
                     tp = entry_target + (risk_dist * rr_ratio)
                     order_info = place_pending_limit_order(
@@ -628,6 +666,18 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
                 entry_target = impulse_high - (pullback_pct * (impulse_high - impulse_low))
                 sl = impulse_high + (sl_atr_mult * atr)
                 risk_dist = sl - entry_target
+
+                # Piso de seguridad SL Floor
+                sym_info = mt5.symbol_info(symbol) if mt5 else None
+                point = sym_info.point if sym_info else 0.00001
+                spread_pts = sym_info.spread if sym_info else 15
+                stops_lvl = sym_info.trade_stops_level if sym_info else 0
+                min_sl_pts = max(50, stops_lvl + spread_pts * 2)
+                min_sl_dist = max(0.50 * atr, min_sl_pts * point)
+
+                if risk_dist < min_sl_dist:
+                    sl = entry_target + min_sl_dist
+                    risk_dist = min_sl_dist
 
                 if risk_dist > (0.25 * atr):
                     tp = entry_target - (risk_dist * rr_ratio)

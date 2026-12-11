@@ -204,3 +204,7 @@ class BotLogger:
             reason=reason,
             magic=magic,
         )
+
+    def log_trade(self, **kwargs):
+        """Alias retrocompatible para trade_event."""
+        return self.trade_event(**kwargs)

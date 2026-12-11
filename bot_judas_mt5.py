@@ -166,6 +166,14 @@ def calculate_lot_size(symbol: str, risk_cash: float, risk_dist: float) -> float
     raw_lots = risk_cash / loss_per_lot
     step = sym_info.volume_step or 0.01
     lots = math.floor(raw_lots / step) * step
+
+    # Límite de seguridad por tamaño de cuenta (Max Lot Cap)
+    # No permitir más de 0.50 lotes por cada 1,000 USD de balance para prevenir desastres por anomalías
+    acc = mt5.account_info()
+    if acc and acc.balance > 0:
+        safe_max_lot = max(sym_info.volume_min, round((acc.balance / 1000.0) * 0.50, 2))
+        lots = min(lots, safe_max_lot)
+
     lots = max(sym_info.volume_min, min(lots, sym_info.volume_max))
     return round(lots, 2)
 
@@ -240,50 +248,83 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
         sym_state["sweep_low_price"] = math.inf
         sym_state["pending_limit_ticket"] = None
 
-    # 1. Comprobar si ya existe posición abierta para este símbolo con nuestro Magic Number
+    # 1. Comprobar si ya existe posición abierta o pendiente para este símbolo con nuestro Magic Number
     positions = mt5.positions_get(symbol=symbol) if not dry_run else []
     my_positions = [p for p in positions if p.magic == MAGIC_NUMBER] if positions else []
 
-    # Gestión de salida obligatoria Pre-NY (06:00 GMT-6)
-    if now_time >= PRE_NY_EXIT and my_positions:
-        for pos in my_positions:
-            print(f"[{symbol}] [PRE-NY EXIT] Hora {now_time.strftime('%H:%M')} >= 06:00 GMT-6. Cerrando posición #{pos.ticket}...")
-            close_type = mt5.ORDER_TYPE_SELL if pos.type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
-            tick = mt5.symbol_info_tick(symbol)
-            close_price = tick.bid if close_type == mt5.ORDER_TYPE_SELL else tick.ask
+    orders = mt5.orders_get(symbol=symbol) if not dry_run else []
+    my_pending = [o for o in orders if o.magic == MAGIC_NUMBER] if orders else []
 
-            req = {
-                "action": mt5.TRADE_ACTION_DEAL,
-                "symbol": symbol,
-                "volume": pos.volume,
-                "type": close_type,
-                "position": pos.ticket,
-                "price": close_price,
-                "deviation": 20,
-                "magic": MAGIC_NUMBER,
-                "comment": "Judas Pre-NY Close",
-                "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling": mt5.ORDER_FILLING_IOC,
-            }
-            res = mt5.order_send(req)
-            if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                print(f"[{symbol}] ✓ Posición #{pos.ticket} cerrada exitosamente.")
+    # Gestión de salida obligatoria Pre-NY (06:00 GMT-6) y cancelación de órdenes pendientes
+    if now_time >= PRE_NY_EXIT:
+        if my_pending:
+            for ord in my_pending:
+                print(f"[{symbol}] [PRE-NY EXIT] Cancelando orden límite pendiente #{ord.ticket}...")
+                mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": ord.ticket})
                 if bot_logger:
-                    bot_logger.log_trade(
+                    bot_logger.trade_event(
                         symbol=symbol,
                         magic=MAGIC_NUMBER,
-                        event_type="CLOSE",
-                        ticket=pos.ticket,
-                        order_type="CLOSE",
-                        price=close_price,
-                        lots=pos.volume,
-                        pnl=pos.profit,
-                        reason="PRE_NY_CLOSE"
+                        event_type="ORDER_CANCELLED",
+                        ticket=ord.ticket,
+                        reason="PRE_NY_TIMEOUT"
                     )
+        if my_positions:
+            for pos in my_positions:
+                print(f"[{symbol}] [PRE-NY EXIT] Hora {now_time.strftime('%H:%M')} >= 06:00 GMT-6. Cerrando posición #{pos.ticket}...")
+                close_type = mt5.ORDER_TYPE_SELL if pos.type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
+                tick = mt5.symbol_info_tick(symbol)
+                close_price = tick.bid if close_type == mt5.ORDER_TYPE_SELL else tick.ask
+
+                req = {
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": symbol,
+                    "volume": pos.volume,
+                    "type": close_type,
+                    "position": pos.ticket,
+                    "price": close_price,
+                    "deviation": 20,
+                    "magic": MAGIC_NUMBER,
+                    "comment": "Judas Pre-NY Close",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": mt5.ORDER_FILLING_IOC,
+                }
+                res = mt5.order_send(req)
+                if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                    print(f"[{symbol}] ✓ Posición #{pos.ticket} cerrada exitosamente.")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            magic=MAGIC_NUMBER,
+                            event_type="CLOSE",
+                            ticket=pos.ticket,
+                            order_type="CLOSE",
+                            price=close_price,
+                            lots=pos.volume,
+                            pnl=pos.profit,
+                            reason="PRE_NY_CLOSE"
+                        )
         return
 
-    # Si ya hay posición abierta o ya se operó hoy, no buscar nuevas entradas
-    if my_positions or sym_state["cycle_traded"]:
+    # Timeout de órdenes pendientes si superan max_wait_retest minutos
+    if my_pending:
+        now_ts = datetime.now().timestamp()
+        timeout_sec = conf.get("max_wait_retest", 5) * 60
+        for ord in my_pending:
+            if (now_ts - ord.time_setup) >= timeout_sec:
+                print(f"[{symbol}] ⏱️ Cancelando orden límite #{ord.ticket} por timeout de retesteo (> {conf.get('max_wait_retest', 5)} min)...")
+                mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": ord.ticket})
+                if bot_logger:
+                    bot_logger.trade_event(
+                        symbol=symbol,
+                        magic=MAGIC_NUMBER,
+                        event_type="ORDER_CANCELLED",
+                        ticket=ord.ticket,
+                        reason="RETEST_TIMEOUT"
+                    )
+
+    # Si ya hay posición abierta, orden pendiente activa o ya se operó hoy, no buscar nuevas entradas
+    if my_positions or my_pending or sym_state["cycle_traded"]:
         return
 
     # 2. Rastrear velas M1 para definir el Rango Asiático (18:00 a 01:00 GMT-6)
@@ -336,6 +377,15 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
     min_sweep_dist = conf["min_sweep_atr"] * atr_1m
     max_sweep_dist = conf["max_sweep_atr"] * atr_1h
 
+    # Calcular distancia mínima de Stop Loss segura para evitar micro-stops de ruido / spread
+    sym_info = mt5.symbol_info(symbol) if not dry_run else None
+    point = sym_info.point if sym_info else 0.00001
+    spread_points = sym_info.spread if sym_info else 15
+    stops_level = sym_info.trade_stops_level if sym_info else 0
+    # Mínimo absoluto en pips/puntos: al menos 5 pips (50 puntos) o 2x spread + stops_level
+    min_sl_points = max(50, stops_level + spread_points * 2)
+    min_sl_dist = max(atr_1m * 1.5, min_sl_points * point)
+
     # -------------------------------------------------------------
     # SEÑAL 1: TRAMPA BAJISTA -> SEÑAL DE COMPRA (BULLISH JUDAS)
     # Barrida bajo Asia Low + Vela cerrada de regreso arriba de Asia Low
@@ -343,12 +393,25 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
     if sym_state["swept_low"] and last_closed[4] > sym_state["asia_low"] and last_closed[1] <= sym_state["asia_low"]:
         depth = sym_state["asia_low"] - sym_state["sweep_low_price"]
         if min_sweep_dist <= depth <= max_sweep_dist:
-            sl_price = sym_state["sweep_low_price"] - (conf["sl_atr_mult"] * atr_1m)
+            raw_sl_price = sym_state["sweep_low_price"] - (conf["sl_atr_mult"] * atr_1m)
             entry_price = last_closed[4] if conf["entry_mode"] == "reentry" else sym_state["asia_low"]
-            risk_dist = entry_price - sl_price
+            risk_dist = entry_price - raw_sl_price
+
+            # Piso de seguridad para evitar SL de 1 pip y lotaje astronómico
+            if risk_dist < min_sl_dist:
+                risk_dist = min_sl_dist
+                sl_price = entry_price - min_sl_dist
+            else:
+                sl_price = raw_sl_price
 
             if risk_dist > 0:
-                tp_price = sym_state["asia_high"] if conf["target_mode"] == "asia_opposite" else entry_price + (conf["rr_ratio"] * risk_dist)
+                if conf["target_mode"] == "asia_opposite":
+                    tp_price = sym_state["asia_high"]
+                    # Si el rango asiático es tan comprimido que el R:R es < 1.0, usar R:R prefijado
+                    if (tp_price - entry_price) < risk_dist:
+                        tp_price = entry_price + (conf["rr_ratio"] * risk_dist)
+                else:
+                    tp_price = entry_price + (conf["rr_ratio"] * risk_dist)
 
                 execute_trade(
                     symbol=symbol,
@@ -371,12 +434,25 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
     if sym_state["swept_high"] and last_closed[4] < sym_state["asia_high"] and last_closed[1] >= sym_state["asia_high"]:
         depth = sym_state["sweep_high_price"] - sym_state["asia_high"]
         if min_sweep_dist <= depth <= max_sweep_dist:
-            sl_price = sym_state["sweep_high_price"] + (conf["sl_atr_mult"] * atr_1m)
+            raw_sl_price = sym_state["sweep_high_price"] + (conf["sl_atr_mult"] * atr_1m)
             entry_price = last_closed[4] if conf["entry_mode"] == "reentry" else sym_state["asia_high"]
-            risk_dist = sl_price - entry_price
+            risk_dist = raw_sl_price - entry_price
+
+            # Piso de seguridad para evitar SL de 1 pip y lotaje astronómico
+            if risk_dist < min_sl_dist:
+                risk_dist = min_sl_dist
+                sl_price = entry_price + min_sl_dist
+            else:
+                sl_price = raw_sl_price
 
             if risk_dist > 0:
-                tp_price = sym_state["asia_low"] if conf["target_mode"] == "asia_opposite" else entry_price - (conf["rr_ratio"] * risk_dist)
+                if conf["target_mode"] == "asia_opposite":
+                    tp_price = sym_state["asia_low"]
+                    # Si el rango asiático es tan comprimido que el R:R es < 1.0, usar R:R prefijado
+                    if (entry_price - tp_price) < risk_dist:
+                        tp_price = entry_price - (conf["rr_ratio"] * risk_dist)
+                else:
+                    tp_price = entry_price - (conf["rr_ratio"] * risk_dist)
 
                 execute_trade(
                     symbol=symbol,
@@ -472,27 +548,34 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
     if res and res.retcode == mt5.TRADE_RETCODE_DONE:
         print(f"✓ Orden #{res.order} ejecutada con éxito en MT5!")
         sym_state["cycle_traded"] = True
+        if conf["entry_mode"] != "reentry":
+            sym_state["pending_limit_ticket"] = res.order
+
         if bot_logger:
-            bot_logger.log_trade(
-                symbol=symbol,
-                magic=MAGIC_NUMBER,
-                event_type="ENTRY",
-                ticket=res.order,
-                order_type=order_type,
-                price=entry_price,
-                sl=sl_price,
-                tp=tp_price,
-                lots=lots,
-                risk_dist=risk_dist,
-                spread=sym_info.spread if sym_info else 0.0,
-                reason="JUDAS_SWEEP"
-            )
+            try:
+                bot_logger.trade_event(
+                    symbol=symbol,
+                    magic=MAGIC_NUMBER,
+                    event_type="ORDER_PENDING" if conf["entry_mode"] != "reentry" else "ENTRY",
+                    ticket=res.order,
+                    order_type=order_type,
+                    price=entry_price,
+                    sl=sl_price,
+                    tp=tp_price,
+                    lots=lots,
+                    risk_dist=risk_dist,
+                    spread=sym_info.spread if sym_info else 0.0,
+                    reason="JUDAS_SWEEP"
+                )
+            except Exception as le:
+                print(f"[Logger Warning] {le}")
+
         send_telegram(
             f"🏛️ <b>JUDAS SWING TRIGGERED: {symbol}</b>\n"
             f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
             f"Precio: {entry_price}\n"
             f"SL: {sl_price} | TP: {tp_price}\n"
-            f"Lotes: {lots} (Riesgo: {RISK_PCT*100}%)\n"
+            f"Lotes: {lots} (Riesgo: {RISK_PCT*100:.1f}%)\n"
             f"Magic: {MAGIC_NUMBER}"
         )
     else:

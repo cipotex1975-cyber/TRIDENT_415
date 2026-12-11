@@ -212,7 +212,40 @@ def calculate_atr_wilder(candles: list, period: int = 14) -> float:
     return atr
 
 
-def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
+def calculate_ema(closes: list, period: int) -> float:
+    """Calcula la media móvil exponencial (EMA) para una serie de precios."""
+    if len(closes) < period:
+        return 0.0
+    k = 2.0 / (period + 1.0)
+    ema = sum(closes[:period]) / period
+    for price in closes[period:]:
+        ema = price * k + ema * (1.0 - k)
+    return ema
+
+
+def get_macro_trend_h1(candles_h1: list) -> tuple:
+    """
+    Determina la tendencia macro en H1 usando EMA 20 y EMA 50.
+    Retorna: (macro_trend, ema20, ema50, description)
+    macro_trend: 'BULL', 'BEAR' o 'NEUTRAL'
+    """
+    if len(candles_h1) < 55:
+        return ("NEUTRAL", 0.0, 0.0, "H1 datos insuficientes")
+
+    closes = [c[4] for c in candles_h1]
+    ema20 = calculate_ema(closes, 20)
+    ema50 = calculate_ema(closes, 50)
+    last_close = closes[-2] if len(closes) >= 2 else closes[-1]
+
+    if last_close > ema20 and ema20 > ema50:
+        return ("BULL", ema20, ema50, f"H1 Alcista (Close {last_close:.5f} > EMA20 {ema20:.5f} > EMA50 {ema50:.5f})")
+    elif last_close < ema20 and ema20 < ema50:
+        return ("BEAR", ema20, ema50, f"H1 Bajista (Close {last_close:.5f} < EMA20 {ema20:.5f} < EMA50 {ema50:.5f})")
+    else:
+        return ("NEUTRAL", ema20, ema50, f"H1 Rango/Neutro (EMA20 {ema20:.5f}, EMA50 {ema50:.5f})")
+
+
+def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False, enable_macro_filter: bool = True):
     """Analiza la estructura de mercado y ejecuta la estrategia Judas Swing."""
     if symbol not in state:
         state[symbol] = {
@@ -344,8 +377,8 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
     if sym_state["asia_high"] is None:
         return
 
-    # Comprobar filtro de compresión de Asia
-    h1_candles = get_candles(symbol, TIMEFRAME_H1, n_bars=30)
+    # Comprobar filtro de compresión de Asia y calcular tendencia macro H1
+    h1_candles = get_candles(symbol, TIMEFRAME_H1, n_bars=100)
     atr_1h = calculate_atr_wilder(h1_candles, 14)
     atr_1m = calculate_atr_wilder(m1_candles, 14)
 
@@ -355,6 +388,8 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
     if sym_state["asia_range"] > conf["max_asia_range_mult"] * atr_1h:
         # Rango anormalmente amplio
         return
+
+    macro_trend, ema20_h1, ema50_h1, macro_desc = get_macro_trend_h1(h1_candles)
 
     # 3. Ventana de Manipulación Judas (01:00 a 03:30 GMT-6)
     if not (JUDAS_START <= now_time <= JUDAS_END):
@@ -405,6 +440,22 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
                 sl_price = raw_sl_price
 
             if risk_dist > 0:
+                # Filtro Macro H1: Si la macro es bajista fuerte, no comprar contra tendencia
+                if enable_macro_filter and macro_trend == "BEAR":
+                    print(f"[{symbol}] 🛡️ [FILTRO MACRO 1H] Orden de COMPRA bloqueada: Macro H1 es BAJISTA ({macro_desc})")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            magic=MAGIC_NUMBER,
+                            event_type="ORDER_BLOCKED_MACRO",
+                            order_type="BUY",
+                            price=entry_price,
+                            macro_trend=macro_trend,
+                            details=f"BUY bloqueada por Macro H1 bajista: {macro_desc} | SweepLow: {sym_state['sweep_low_price']:.5f} (depth: {depth:.5f})"
+                        )
+                    sym_state["swept_low"] = False
+                    return
+
                 if conf["target_mode"] == "asia_opposite":
                     tp_price = sym_state["asia_high"]
                     # Si el rango asiático es tan comprimido que el R:R es < 1.0, usar R:R prefijado
@@ -412,6 +463,13 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
                         tp_price = entry_price + (conf["rr_ratio"] * risk_dist)
                 else:
                     tp_price = entry_price + (conf["rr_ratio"] * risk_dist)
+
+                eff_rr = round((tp_price - entry_price) / risk_dist, 2) if risk_dist > 0 else 0.0
+                audit_details = (
+                    f"Judas BUY | Asia:[{sym_state['asia_low']:.5f}-{sym_state['asia_high']:.5f}] "
+                    f"(rng:{sym_state['asia_range']:.5f}) | SweepLow:{sym_state['sweep_low_price']:.5f} "
+                    f"(depth:{depth:.5f}) | Macro:{macro_desc} | Mode:{conf['entry_mode']}"
+                )
 
                 execute_trade(
                     symbol=symbol,
@@ -422,7 +480,11 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
                     risk_dist=risk_dist,
                     sym_state=sym_state,
                     conf=conf,
-                    dry_run=dry_run
+                    dry_run=dry_run,
+                    macro_trend=macro_trend,
+                    macro_desc=macro_desc,
+                    audit_details=audit_details,
+                    eff_rr=eff_rr
                 )
                 sym_state["swept_low"] = False
                 return
@@ -446,6 +508,22 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
                 sl_price = raw_sl_price
 
             if risk_dist > 0:
+                # Filtro Macro H1: Si la macro es alcista fuerte, no vender contra tendencia
+                if enable_macro_filter and macro_trend == "BULL":
+                    print(f"[{symbol}] 🛡️ [FILTRO MACRO 1H] Orden de VENTA bloqueada: Macro H1 es ALCISTA ({macro_desc})")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            magic=MAGIC_NUMBER,
+                            event_type="ORDER_BLOCKED_MACRO",
+                            order_type="SELL",
+                            price=entry_price,
+                            macro_trend=macro_trend,
+                            details=f"SELL bloqueada por Macro H1 alcista: {macro_desc} | SweepHigh: {sym_state['sweep_high_price']:.5f} (depth: {depth:.5f})"
+                        )
+                    sym_state["swept_high"] = False
+                    return
+
                 if conf["target_mode"] == "asia_opposite":
                     tp_price = sym_state["asia_low"]
                     # Si el rango asiático es tan comprimido que el R:R es < 1.0, usar R:R prefijado
@@ -453,6 +531,13 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
                         tp_price = entry_price - (conf["rr_ratio"] * risk_dist)
                 else:
                     tp_price = entry_price - (conf["rr_ratio"] * risk_dist)
+
+                eff_rr = round((entry_price - tp_price) / risk_dist, 2) if risk_dist > 0 else 0.0
+                audit_details = (
+                    f"Judas SELL | Asia:[{sym_state['asia_low']:.5f}-{sym_state['asia_high']:.5f}] "
+                    f"(rng:{sym_state['asia_range']:.5f}) | SweepHigh:{sym_state['sweep_high_price']:.5f} "
+                    f"(depth:{depth:.5f}) | Macro:{macro_desc} | Mode:{conf['entry_mode']}"
+                )
 
                 execute_trade(
                     symbol=symbol,
@@ -463,13 +548,31 @@ def analyze_judas_for_symbol(symbol: str, state: dict, dry_run: bool = False):
                     risk_dist=risk_dist,
                     sym_state=sym_state,
                     conf=conf,
-                    dry_run=dry_run
+                    dry_run=dry_run,
+                    macro_trend=macro_trend,
+                    macro_desc=macro_desc,
+                    audit_details=audit_details,
+                    eff_rr=eff_rr
                 )
                 sym_state["swept_high"] = False
                 return
 
 
-def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: float, tp_price: float, risk_dist: float, sym_state: dict, conf: dict, dry_run: bool = False):
+def execute_trade(
+    symbol: str,
+    order_type: str,
+    entry_price: float,
+    sl_price: float,
+    tp_price: float,
+    risk_dist: float,
+    sym_state: dict,
+    conf: dict,
+    dry_run: bool = False,
+    macro_trend: str = "",
+    macro_desc: str = "",
+    audit_details: str = "",
+    eff_rr: float = 0.0
+):
     """Ejecuta orden a mercado o coloca orden límite."""
     acc_info = mt5.account_info() if not dry_run else None
     balance = acc_info.balance if acc_info else 1000.0
@@ -489,8 +592,12 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
     print(f"  Target Mode   : {conf['target_mode'].upper()}")
     print(f"  Precio Entrada: {entry_price}")
     print(f"  Stop Loss     : {sl_price} (Dist: {risk_dist:.5f})")
-    print(f"  Take Profit   : {tp_price}")
+    print(f"  Take Profit   : {tp_price} (R:R 1:{eff_rr})")
     print(f"  Lote Sugerido : {lots} lots (Riesgo ${risk_cash:.2f} USD)")
+    if macro_trend:
+        print(f"  Macro H1      : {macro_trend} ({macro_desc})")
+    if audit_details:
+        print(f"  Auditoría     : {audit_details}")
     print("=" * 65)
 
     if dry_run:
@@ -500,8 +607,10 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
             f"🏛️ <b>[DRY-RUN] JUDAS SWING DETECTADO: {symbol}</b>\n"
             f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
             f"Precio: {entry_price}\n"
-            f"SL: {sl_price} | TP: {tp_price}\n"
+            f"SL: {sl_price} | TP: {tp_price} (R:R 1:{eff_rr})\n"
             f"Lotes sugeridos: {lots} (Riesgo: {RISK_PCT*100:.1f}%)\n"
+            f"Macro H1: <b>{macro_trend}</b>\n"
+            f"Detalle: <code>{audit_details}</code>\n"
             f"Modo: Simulación (Dry-Run)"
         )
         return
@@ -565,7 +674,10 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
                     lots=lots,
                     risk_dist=risk_dist,
                     spread=sym_info.spread if sym_info else 0.0,
-                    reason="JUDAS_SWEEP"
+                    reason="JUDAS_SWEEP",
+                    rr_ratio=eff_rr,
+                    macro_trend=macro_trend,
+                    details=audit_details
                 )
             except Exception as le:
                 print(f"[Logger Warning] {le}")
@@ -574,8 +686,10 @@ def execute_trade(symbol: str, order_type: str, entry_price: float, sl_price: fl
             f"🏛️ <b>JUDAS SWING TRIGGERED: {symbol}</b>\n"
             f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
             f"Precio: {entry_price}\n"
-            f"SL: {sl_price} | TP: {tp_price}\n"
+            f"SL: {sl_price} | TP: {tp_price} (R:R 1:{eff_rr})\n"
             f"Lotes: {lots} (Riesgo: {RISK_PCT*100:.1f}%)\n"
+            f"Macro H1: <b>{macro_trend}</b>\n"
+            f"Detalle: <code>{audit_details}</code>\n"
             f"Magic: {MAGIC_NUMBER}"
         )
     else:
@@ -589,6 +703,7 @@ def main():
     parser.add_argument("--symbols", nargs="+", default=["EURUSD", "AUDUSD", "USDCAD"], help="Símbolos a operar")
     parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (ej. 0.01)")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin órdenes reales")
+    parser.add_argument("--no-macro-filter", action="store_true", help="Desactivar filtro direccional de tendencia macro 1H")
     parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado de archivo log diario")
     args = parser.parse_args()
 
@@ -627,6 +742,7 @@ def main():
     print(f"Símbolos activos : {', '.join(active_symbols)}")
     print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
     print(f"Magic Number     : {MAGIC_NUMBER}")
+    print(f"Filtro Macro 1H  : {'Desactivado (--no-macro-filter)' if args.no_macro_filter else 'Activo (EMA 20/50 H1)'}")
     print(f"Ventana Judas    : 01:00 AM a 03:30 AM GMT-6 (Frankfurt & Londres)")
     print(f"Cierre Pre-NY    : 06:00 AM GMT-6")
     print("=" * 60)
@@ -641,6 +757,7 @@ def main():
         f"Cuenta: #{acc_login} | Balance: ${acc_bal:,.2f} {acc_curr}\n"
         f"Símbolos: {', '.join(active_symbols)}\n"
         f"Horario: <b>01:00 AM – 03:30 AM GMT-6</b> (Frankfurt/Londres)\n"
+        f"Filtro Macro 1H: <b>{'Desactivado' if args.no_macro_filter else 'Activo (EMA 20/50 H1)'}</b>\n"
         f"Cierre Pre-NY: <b>06:00 AM GMT-6</b>\n"
         f"Riesgo: {RISK_PCT * 100:.1f}% por trade | Magic: {MAGIC_NUMBER}\n"
         f"Modo: {'<b>SIMULACIÓN (Dry-Run)</b>' if args.dry_run else '<b>REAL MT5</b>'}"
@@ -652,7 +769,7 @@ def main():
         while True:
             for symbol in active_symbols:
                 try:
-                    analyze_judas_for_symbol(symbol, state, dry_run=args.dry_run)
+                    analyze_judas_for_symbol(symbol, state, dry_run=args.dry_run, enable_macro_filter=not args.no_macro_filter)
                 except Exception as e:
                     print(f"[{symbol}] Error en ciclo de análisis: {e}")
             time.sleep(10)

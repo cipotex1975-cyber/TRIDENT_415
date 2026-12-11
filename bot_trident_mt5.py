@@ -367,6 +367,8 @@ def execute_trident_order(
     rr_ratio: float = 2.0,
     limit_retrace: float = 0.40,
     chart_bytes: Optional[bytes] = None,
+    macro_trend: str = "",
+    audit_details: str = "",
 ):
     """Coloca orden pendiente Limit en MT5 o entra a mercado si el precio ya está en zona."""
     sym_info = mt5.symbol_info(symbol)
@@ -449,11 +451,16 @@ def execute_trident_order(
             f"📍 <b>Precio Orden:</b> {exec_price}\n"
             f"🛑 <b>Stop Loss:</b> {sl}\n"
             f"🏆 <b>Take Profit:</b> {tp} (R:R 1:{rr_ratio:.1f})\n"
+            f"🧭 <b>Macro 4H:</b> {macro_trend}\n"
+            f"📋 <b>Detalle:</b> <code>{audit_details}</code>\n"
             f"🆔 <b>Ticket MT5:</b> #{result.order}\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"<i>Sincronía 4H S/R -> 15M Wick Trap -> 5M Break.</i>"
         )
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: {desc_order} {lot}L @ {exec_price} enviado con éxito! Ticket #{result.order}")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: {desc_order} {lot}L @ {exec_price} enviado con éxito! Ticket #{result.order} | Macro: {macro_trend}")
+        if audit_details:
+            print(f"[{datetime.now().strftime('%H:%M:%S')}]   Auditoría: {audit_details}")
+
         if bot_logger:
             bot_logger.trade_event(
                 symbol=symbol,
@@ -467,6 +474,9 @@ def execute_trident_order(
                 risk_dist=risk_dist,
                 reason=desc_order,
                 magic=MAGIC_NUMBER,
+                rr_ratio=rr_ratio,
+                macro_trend=macro_trend,
+                details=audit_details,
             )
         send_telegram(msg, chart_bytes)
         return True
@@ -627,7 +637,14 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
                 sym_state["bars_bear"] = 999
 
                 chart = generate_chart(df5m, symbol, f"Sell Limit 5M (R:R 1:{rr_ratio:.1f})", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
-                if execute_trident_order(symbol, "SELL", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace, chart_bytes=chart):
+                audit_details = (
+                    f"Trident SELL | 4H Trend:{trend_4h} | Rej15M:{sym_state['bear_rej_level']:.5f} | "
+                    f"Break5M:{c5['close']:.5f} < {prev5['low']:.5f} | Retrace:{int(limit_retrace*100)}% | ATR5M:{atr5:.5f}"
+                )
+                if execute_trident_order(
+                    symbol, "SELL", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace,
+                    chart_bytes=chart, macro_trend="BEAR (4H -1)", audit_details=audit_details
+                ):
                     sym_state["last_trade_time"] = datetime.now()
 
         # Confirmación LONG
@@ -641,7 +658,14 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
                 sym_state["bars_bull"] = 999
 
                 chart = generate_chart(df5m, symbol, f"Buy Limit 5M (R:R 1:{rr_ratio:.1f})", res_zones, sup_zones, entry=limit_entry, sl=sl, tp=tp)
-                if execute_trident_order(symbol, "BUY", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace, chart_bytes=chart):
+                audit_details = (
+                    f"Trident BUY | 4H Trend:{trend_4h} | Rej15M:{sym_state['bull_rej_level']:.5f} | "
+                    f"Break5M:{c5['close']:.5f} > {prev5['high']:.5f} | Retrace:{int(limit_retrace*100)}% | ATR5M:{atr5:.5f}"
+                )
+                if execute_trident_order(
+                    symbol, "BUY", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace,
+                    chart_bytes=chart, macro_trend="BULL (4H +1)", audit_details=audit_details
+                ):
                     sym_state["last_trade_time"] = datetime.now()
 
 

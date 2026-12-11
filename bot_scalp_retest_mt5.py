@@ -212,7 +212,19 @@ def calculate_lot_size(symbol: str, risk_cash: float, risk_dist: float) -> float
     return round(lot, 2)
 
 
-def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, sl: float, tp: float, risk_dist: float, rr_ratio: float, pullback_pct: float, dry_run: bool = False):
+def place_pending_limit_order(
+    symbol: str,
+    order_type: str,
+    entry_price: float,
+    sl: float,
+    tp: float,
+    risk_dist: float,
+    rr_ratio: float,
+    pullback_pct: float,
+    dry_run: bool = False,
+    macro_trend: str = "",
+    audit_details: str = ""
+):
     """Envía la orden límite pendiente (BUY_LIMIT o SELL_LIMIT) a MT5 con SL y TP prefijados."""
     sym_info = mt5.symbol_info(symbol)
     if not sym_info:
@@ -283,7 +295,9 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
             mode_desc = f"SELL_LIMIT Pendiente (Retesteo {int(pullback_pct*100)}%)"
 
     if dry_run:
-        print(f"\n[DRY-RUN] Simulación de orden: {mode_desc} en {symbol} | Lote: {lot} | Precio: {price_to_send} | SL: {sl} | TP: {tp}")
+        print(f"\n[DRY-RUN] Simulación de orden: {mode_desc} en {symbol} | Lote: {lot} | Precio: {price_to_send} | SL: {sl} | TP: {tp} | Macro: {macro_trend}")
+        if audit_details:
+            print(f"[DRY-RUN]   Auditoría: {audit_details}")
         if bot_logger:
             bot_logger.trade_event(
                 symbol=symbol,
@@ -297,6 +311,9 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
                 risk_dist=risk_dist,
                 reason=f"DRY-RUN Retesteo {int(pullback_pct*100)}%",
                 magic=MAGIC_NUMBER,
+                rr_ratio=rr_ratio,
+                macro_trend=macro_trend,
+                details=audit_details
             )
         return {"ticket": 999999, "type": order_type, "entry": price_to_send, "sl": sl, "tp": tp, "lot": lot, "placed_time": datetime.now(), "is_dry": True}
 
@@ -323,7 +340,9 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
     if result.retcode == mt5.TRADE_RETCODE_DONE:
         ticket = result.order
         now_str = datetime.now().strftime("%H:%M:%S")
-        print(f"[{now_str}] ✓ ORDEN REGISTRADA: {mode_desc} {symbol} #{ticket} {lot}L @ {price_to_send} | SL: {sl} | TP: {tp}")
+        print(f"[{now_str}] ✓ ORDEN REGISTRADA: {mode_desc} {symbol} #{ticket} {lot}L @ {price_to_send} | SL: {sl} | TP: {tp} | Macro: {macro_trend}")
+        if audit_details:
+            print(f"[{now_str}]   Auditoría: {audit_details}")
 
         if bot_logger:
             bot_logger.trade_event(
@@ -338,6 +357,9 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
                 risk_dist=risk_dist,
                 reason=f"Retesteo Fibo {int(pullback_pct*100)}%",
                 magic=MAGIC_NUMBER,
+                rr_ratio=rr_ratio,
+                macro_trend=macro_trend,
+                details=audit_details
             )
 
         msg = (
@@ -349,6 +371,8 @@ def place_pending_limit_order(symbol: str, order_type: str, entry_price: float, 
             f"📍 <b>Precio Límite:</b> {price_to_send}\n"
             f"🛑 <b>Stop Loss:</b> {sl}\n"
             f"🎯 <b>Take Profit:</b> {tp} (R:R 1:{rr_ratio})\n"
+            f"🧭 <b>Macro:</b> {macro_trend}\n"
+            f"📋 <b>Detalle:</b> <code>{audit_details}</code>\n"
             f"🆔 <b>Ticket MT5:</b> #{ticket}\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"<i>Entrada con descuento para máxima rentabilidad y mínimo drawdown.</i>"
@@ -558,6 +582,10 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
     if not is_bull_macro and not is_bear_macro:
         return
 
+    macro_info = f"15M:(Close {c15:.4f} | EMA50 {ema50_15:.4f} / EMA200 {ema200_15:.4f})"
+    if not df_1h.empty and len(df_1h) >= 50:
+        macro_info += f" | 1H:(Close {c1h:.4f} | EMA20 {ema20_1h:.4f} / EMA50 {ema50_1h:.4f})"
+
     # 2. Velas 1M para Gatillo Sweep + CHoCH
     lookback = cfg["lookback_swing"]
     df_1m = get_rates_df(symbol, mt5.TIMEFRAME_M1, 100)
@@ -600,6 +628,8 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
             "bars_count": 0,
             "sweep_low": l,
             "target_high": micro_high,
+            "recent_low": recent_low,
+            "macro_info": macro_info,
         }
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Barrida bajista detectada ({l:.2f} < {recent_low:.2f}). Esperando CHoCH > {micro_high:.2f}...")
         return
@@ -612,6 +642,8 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
             "bars_count": 0,
             "sweep_high": h,
             "target_low": micro_low,
+            "recent_high": recent_high,
+            "macro_info": macro_info,
         }
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol}: Barrida alcista detectada ({h:.2f} > {recent_high:.2f}). Esperando CHoCH < {micro_low:.2f}...")
         return
@@ -651,8 +683,14 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
 
                 if risk_dist > (0.25 * atr):
                     tp = entry_target + (risk_dist * rr_ratio)
+                    audit_details = (
+                        f"Surfer BUY | SweepLow:{pending['sweep_low']:.5f} < {pending.get('recent_low', 0.0):.5f} | "
+                        f"CHoCH:{pending['target_high']:.5f} (break:{c:.5f}) | Pullback:{int(pullback_pct*100)}% | "
+                        f"ATR1M:{atr:.5f} | {pending.get('macro_info', '')}"
+                    )
                     order_info = place_pending_limit_order(
-                        symbol, "BUY", entry_target, sl, tp, risk_dist, rr_ratio, pullback_pct, dry_run
+                        symbol, "BUY", entry_target, sl, tp, risk_dist, rr_ratio, pullback_pct, dry_run,
+                        macro_trend="BULL", audit_details=audit_details
                     )
                     if order_info:
                         sym_state["active_limit_order"] = order_info
@@ -681,8 +719,14 @@ def analyze_symbol(symbol: str, state: dict, dry_run: bool = False):
 
                 if risk_dist > (0.25 * atr):
                     tp = entry_target - (risk_dist * rr_ratio)
+                    audit_details = (
+                        f"Surfer SELL | SweepHigh:{pending['sweep_high']:.5f} > {pending.get('recent_high', 0.0):.5f} | "
+                        f"CHoCH:{pending['target_low']:.5f} (break:{c:.5f}) | Pullback:{int(pullback_pct*100)}% | "
+                        f"ATR1M:{atr:.5f} | {pending.get('macro_info', '')}"
+                    )
                     order_info = place_pending_limit_order(
-                        symbol, "SELL", entry_target, sl, tp, risk_dist, rr_ratio, pullback_pct, dry_run
+                        symbol, "SELL", entry_target, sl, tp, risk_dist, rr_ratio, pullback_pct, dry_run,
+                        macro_trend="BEAR", audit_details=audit_details
                     )
                     if order_info:
                         sym_state["active_limit_order"] = order_info

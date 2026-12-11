@@ -71,9 +71,12 @@ class TradeAuditor:
         "tp",
         "lots",
         "risk_dist",
+        "rr_ratio",
+        "macro_trend",
         "spread",
         "pnl",
-        "reason"
+        "reason",
+        "details"
     ]
 
     def __init__(self, bot_name: str, logs_dir: str = "logs"):
@@ -105,6 +108,9 @@ class TradeAuditor:
         pnl: float = 0.0,
         reason: str = "",
         magic: int = 0,
+        rr_ratio: float = 0.0,
+        macro_trend: str = "",
+        details: str = "",
     ):
         """
         Registra una fila en el CSV de auditoría.
@@ -115,6 +121,7 @@ class TradeAuditor:
         - ORDER_FILLED (orden pendiente activada a mercado)
         - ORDER_CANCELLED (cancelación por timeout o invalidación)
         - ORDER_BLOCKED (bloqueada por filtro de noticias o spread)
+        - ORDER_BLOCKED_MACRO (bloqueada por filtro de tendencia macro)
         - TRADE_CLOSED (cierre de operación por TP/SL con resultado)
         """
         now_str = datetime.now(EL_SALVADOR_TZ).strftime("%Y-%m-%d %H:%M:%S")
@@ -130,9 +137,12 @@ class TradeAuditor:
             f"{tp:.5f}" if tp else "",
             f"{lots:.2f}" if lots else "",
             f"{risk_dist:.5f}" if risk_dist else "",
+            f"1:{rr_ratio:.2f}" if rr_ratio else "",
+            macro_trend,
             spread if spread else "",
             f"{pnl:.2f}" if pnl else "",
-            reason.replace(",", ";")  # Evitar romper CSV
+            reason.replace(",", ";"),  # Evitar romper CSV
+            details.replace(",", ";")
         ]
 
         with self._lock:
@@ -187,6 +197,9 @@ class BotLogger:
         pnl: float = 0.0,
         reason: str = "",
         magic: int = 0,
+        rr_ratio: float = 0.0,
+        macro_trend: str = "",
+        details: str = "",
     ):
         """Registra el evento tanto en consola como en el archivo CSV."""
         self.auditor.record_event(
@@ -203,6 +216,9 @@ class BotLogger:
             pnl=pnl,
             reason=reason,
             magic=magic,
+            rr_ratio=rr_ratio,
+            macro_trend=macro_trend,
+            details=details,
         )
 
     def log_trade(self, **kwargs):

@@ -10,7 +10,7 @@ echo ============================================================
 echo.
 cd /d "%~dp0"
 
-:: Intentar forzar Python 3.12 (compatible con MetaTrader5)
+REM Intentar forzar Python 3.12 compatible con MetaTrader5
 py -3.12 --version >nul 2>nul
 if %ERRORLEVEL% EQU 0 (
     set PY_CMD=py -3.12
@@ -24,7 +24,7 @@ if %ERRORLEVEL% EQU 0 (
 )
 
 if "%~1"=="" (
-    :: Por defecto intenta cargar la Watchlist Semanal prioritaria (con fallback a lista base)
+    echo Iniciando con Watchlist Semanal prioritaria y fallback base...
     %PY_CMD% .\bot_trident_mt5.py --from-watchlist --symbols AUDUSD EURUSD DEU40 GOLD USNDAQ100
 ) else (
     %PY_CMD% .\bot_trident_mt5.py %*

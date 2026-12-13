@@ -9,7 +9,7 @@ echo ============================================================
 echo.
 cd /d "%~dp0"
 
-:: Intentar forzar Python 3.12 (compatible con MetaTrader5)
+REM Intentar forzar Python 3.12 compatible con MetaTrader5
 py -3.12 --version >nul 2>nul
 if %ERRORLEVEL% EQU 0 (
     set PY_CMD=py -3.12
@@ -22,10 +22,8 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-:: Si se pasaron argumentos por linea de comando (ej: --now, --daemon), usarlos
-:: Si no se pasaron argumentos, ejecutar en modo --daemon para persistencia en VPS
 if "%~1"=="" (
-    echo Iniciando en modo DAEMON para VPS (chequeo dominical automatico)...
+    echo Iniciando en modo DAEMON para VPS - chequeo dominical automatico...
     %PY_CMD% .\scan_trident_weekly.py --daemon
 ) else (
     echo Ejecutando con argumentos: %*

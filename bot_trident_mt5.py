@@ -7,6 +7,8 @@ Magic Number: 415002
 ========================================================================================
 """
 
+from __future__ import annotations
+
 import argparse
 import io
 import json

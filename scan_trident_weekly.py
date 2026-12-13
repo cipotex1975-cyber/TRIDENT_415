@@ -10,6 +10,8 @@ Soporta ejecución manual o modo continuo (--daemon) para VPS.
 ========================================================================================
 """
 
+from __future__ import annotations
+
 import argparse
 import io
 import json

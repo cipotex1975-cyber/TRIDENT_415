@@ -89,6 +89,24 @@ SYMBOL_ALIASES = {
     "USNDAQ100": ["USNDAQ100", "USA100", "NAS100", "USTEC", "NQ"],
     "USA500": ["USA500", "US500", "SPX500", "ES"],
     "DEU40": ["DEU40", "GER40", "GER30", "DAX40", "DAX30"],
+    "AAPL": ["AAPL", "Apple", "AppleInc", "AAPL.O", "AAPL.US", "AAPL_US", "#Apple", "#AAPL"],
+    "NVDA": ["NVDA", "Nvidia", "NVIDIA", "NVDA.O", "NVDA.US", "NVDA_US", "#Nvidia", "#NVDA"],
+    "MSFT": ["MSFT", "Microsoft", "MSFT.O", "MSFT.US", "MSFT_US", "#Microsoft", "#MSFT"],
+    "AMZN": ["AMZN", "Amazon", "AMZN.O", "AMZN.US", "AMZN_US", "#Amazon", "#AMZN"],
+    "GOOGL": ["GOOGL", "GOOG", "Google", "Alphabet", "GOOGL.O", "GOOGL.US", "#Google", "#Alphabet", "#GOOGL", "#GOOG"],
+    "META": ["META", "Facebook", "FB", "MetaPlatforms", "META.O", "META.US", "#Facebook", "#Meta", "#META"],
+    "TSLA": ["TSLA", "Tesla", "TSLA.O", "TSLA.US", "TSLA_US", "#Tesla", "#TSLA"],
+}
+
+# Palabras clave para resolver acciones por la descripción oficial en MT5
+COMPANY_KEYWORDS = {
+    "AAPL": ["APPLE"],
+    "NVDA": ["NVIDIA"],
+    "MSFT": ["MICROSOFT"],
+    "AMZN": ["AMAZON"],
+    "GOOGL": ["GOOGLE", "ALPHABET"],
+    "META": ["META PLATFORMS", "FACEBOOK"],
+    "TSLA": ["TESLA"],
 }
 
 
@@ -127,39 +145,60 @@ def send_telegram_photo(caption: str, photo_bytes: bytes) -> bool:
         return False
 
 
-def find_broker_symbol(symbol: str, all_symbols: List[str]) -> Optional[str]:
-    """Resuelve el nombre exacto del símbolo en el broker MT5 (prefijos #, sufijos .pro, alias)."""
-    # 1. Coincidencia exacta
-    if symbol in all_symbols:
+def find_broker_symbol(symbol: str, raw_symbols: list) -> Optional[str]:
+    """Resuelve el nombre exacto del símbolo en el broker MT5 analizando ticker, alias y descripción oficial."""
+    if not raw_symbols:
+        return None
+
+    # Mapeo de objetos SymbolInfo o strings
+    sym_dict = {}
+    for s in raw_symbols:
+        if hasattr(s, "name"):
+            sym_dict[s.name] = (s.name, getattr(s, "description", "") or "")
+        else:
+            sym_dict[str(s)] = (str(s), "")
+
+    names = list(sym_dict.keys())
+
+    # 1. Coincidencia exacta de nombre
+    if symbol in sym_dict:
         return symbol
 
-    # 2. Con prefijo '#' para acciones (ej. #AAPL, #NVDA en FxPro)
-    hash_sym = f"#{symbol}"
-    if hash_sym in all_symbols:
-        return hash_sym
+    # 2. Prefijo '#' (muy común en FxPro para acciones e índices)
+    if f"#{symbol}" in sym_dict:
+        return f"#{symbol}"
 
-    # 3. Revisar alias directos
+    # 3. Revisar lista de alias predeterminados
     aliases = SYMBOL_ALIASES.get(symbol.upper(), [])
     for al in aliases:
-        if al in all_symbols:
+        if al in sym_dict:
             return al
-        if f"#{al}" in all_symbols:
+        if f"#{al}" in sym_dict:
             return f"#{al}"
 
-    # 4. Búsqueda insensible a mayúsculas/minúsculas y caracteres especiales
+    # 4. Búsqueda insensible a mayúsculas/minúsculas y caracteres especiales en nombres
     clean_target = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
-    for s in all_symbols:
-        clean_s = s.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
-        if clean_s == clean_target:
-            return s
+    for name in names:
+        clean_name = name.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+        if clean_name == clean_target:
+            return name
 
-    # 5. Búsqueda de contención para alias
+    # 5. Búsqueda de contención de alias en nombres
     for al in aliases:
         clean_al = al.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
-        for s in all_symbols:
-            clean_s = s.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
-            if clean_s == clean_al or clean_s.startswith(clean_al):
-                return s
+        for name in names:
+            clean_name = name.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+            if clean_name == clean_al or clean_name.startswith(clean_al):
+                return name
+
+    # 6. Búsqueda por palabras clave en la descripción del símbolo (ej: "Apple Inc", "Tesla Inc")
+    desc_keywords = COMPANY_KEYWORDS.get(symbol.upper(), [])
+    if desc_keywords:
+        for name, (_, desc) in sym_dict.items():
+            desc_upper = desc.upper()
+            for kw in desc_keywords:
+                if kw in desc_upper:
+                    return name
 
     return None
 
@@ -420,7 +459,7 @@ def generate_4h_zone_chart(item: dict) -> Optional[bytes]:
                 alpha = 0.35 if is_target else 0.18
                 edgecolor = "#ff1744" if is_target else "none"
                 linewidth = 1.5 if is_target else 0.0
-                ax.axhspan(bot, top, color="#ef5350", alpha=alpha, edgecolor=edgecolor, linewidth=linewidth, zorder=1)
+                ax.axhspan(bot, top, facecolor="#ef5350", alpha=alpha, edgecolor=edgecolor, linewidth=linewidth, zorder=1)
                 ax.text(len(sub) - 1, (bot + top) / 2, f" Res 4H [{top:.{digits}f}]", color="#ef5350", fontsize=8, va="center", ha="right", zorder=6)
 
         # Dibujar Zonas de Soporte (Verde traslúcido)
@@ -430,7 +469,7 @@ def generate_4h_zone_chart(item: dict) -> Optional[bytes]:
                 alpha = 0.35 if is_target else 0.18
                 edgecolor = "#00e676" if is_target else "none"
                 linewidth = 1.5 if is_target else 0.0
-                ax.axhspan(bot, top, color="#26a69a", alpha=alpha, edgecolor=edgecolor, linewidth=linewidth, zorder=1)
+                ax.axhspan(bot, top, facecolor="#26a69a", alpha=alpha, edgecolor=edgecolor, linewidth=linewidth, zorder=1)
                 ax.text(len(sub) - 1, (bot + top) / 2, f" Sup 4H [{bot:.{digits}f}]", color="#26a69a", fontsize=8, va="center", ha="right", zorder=6)
 
         # Línea de Precio Actual
@@ -443,7 +482,7 @@ def generate_4h_zone_chart(item: dict) -> Optional[bytes]:
             t_mid = (t_bot + t_top) / 2
             t_color = "#26a69a" if target_type == "SOPORTE" else "#ef5350"
             ax.annotate(
-                f"🎯 Zona Objetivo TRIDENT ({target_type})\n[{t_bot:.{digits}f} - {t_top:.{digits}f}]",
+                f">> Zona Objetivo TRIDENT ({target_type})\n[{t_bot:.{digits}f} - {t_top:.{digits}f}]",
                 xy=(len(sub) - 10, t_mid),
                 xytext=(len(sub) - 22, t_mid + (y_hi - y_lo) * 0.10),
                 arrowprops=dict(facecolor=t_color, shrink=0.08, width=1.5, headwidth=6),
@@ -510,8 +549,8 @@ def run_weekly_scan(
 
     # Obtener todos los símbolos disponibles en el broker
     raw_symbols = mt5.symbols_get()
-    all_broker_symbols = [s.name for s in raw_symbols] if raw_symbols else []
-    print(f"✓ Conectado a MT5. Símbolos disponibles en broker: {len(all_broker_symbols)}")
+    raw_symbols_list = list(raw_symbols) if raw_symbols else []
+    print(f"✓ Conectado a MT5. Símbolos disponibles en broker: {len(raw_symbols_list)}")
 
     target_cats = categories if categories else list(UNIVERSE_CONFIG.keys())
     results: List[dict] = []
@@ -521,7 +560,7 @@ def run_weekly_scan(
         print(f"\n🔍 Escaneando categoría [{cat}] ({len(symbols_list)} activos)...")
 
         for sym in symbols_list:
-            broker_sym = find_broker_symbol(sym, all_broker_symbols)
+            broker_sym = find_broker_symbol(sym, raw_symbols_list)
             if not broker_sym:
                 print(f"  ⚠️ {sym:10s} -> No encontrado en el broker (omitido)")
                 continue

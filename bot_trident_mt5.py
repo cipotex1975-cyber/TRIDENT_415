@@ -60,6 +60,32 @@ SESSIONS_GMT6 = [
     (dtime(6, 30), dtime(15, 0)),  # Nueva York (06:30 AM a 03:00 PM)
 ]
 
+# Símbolos de Acciones e Índices US
+STOCK_SYMBOLS = {"NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "NFLX"}
+
+
+def is_stock_symbol(sym: str) -> bool:
+    """Verifica si el símbolo corresponde a una acción estadounidense."""
+    clean = sym.replace("#", "").replace(".pro", "").replace(".ecn", "").replace(".m", "").upper()
+    return clean in STOCK_SYMBOLS
+
+
+def in_session(dt: datetime, symbol: Optional[str] = None) -> bool:
+    """Verifica si la hora actual está dentro de las sesiones activas (Lunes a Viernes)."""
+    if dt.weekday() >= 5:  # Sábado o Domingo cerrado para Forex/Metales/Acciones
+        return False
+    t = dt.time()
+
+    # Horario exclusivo para Acciones de Wall Street: 08:30 AM a 03:00 PM GMT-6
+    if symbol and is_stock_symbol(symbol):
+        return dtime(8, 30) <= t <= dtime(15, 0)
+
+    # Forex y Metales/Energía/Índices: Londres y Nueva York
+    for s_start, s_end in SESSIONS_GMT6:
+        if s_start <= t <= s_end:
+            return True
+    return False
+
 # Configuración por defecto TRIDENT 415
 MAGIC_NUMBER = 415001  # Magic number exclusivo para TRIDENT 415 (4H/15M/5M)
 bot_logger: BotLogger = None
@@ -672,6 +698,8 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
 def main():
     parser = argparse.ArgumentParser(description="Bot TRIDENT 415 MT5 Auto-Execution (4H -> 15M -> 5M)")
     parser.add_argument("--symbols", nargs="+", default=["AUDUSD", "EURUSD", "DEU40", "GOLD", "USNDAQ100"], help="Lista de símbolos MT5")
+    parser.add_argument("--from-watchlist", action="store_true", help="Cargar símbolos prioritarios desde watchlist_trident.json generado por el escáner")
+    parser.add_argument("--watchlist-file", type=str, default="watchlist_trident.json", help="Ruta al archivo de watchlist JSON")
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de horarios Londres/NY")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
     parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado automático de archivo log en disco")
@@ -712,21 +740,42 @@ def main():
     else:
         print("Conectado a MT5 (sin datos de cuenta).")
 
-    configs = {sym: load_trident_symbol_config(sym) for sym in args.symbols}
+    active_symbols = list(args.symbols)
+    watchlist_info = {}
+    if args.from_watchlist:
+        if os.path.exists(args.watchlist_file):
+            try:
+                with open(args.watchlist_file, "r", encoding="utf-8") as f:
+                    wl_data = json.load(f)
+                    loaded_syms = wl_data.get("top_broker_symbols") or wl_data.get("top_symbols") or []
+                    if loaded_syms:
+                        active_symbols = loaded_syms
+                        watchlist_info = {item.get("broker_symbol", item.get("symbol")): item for item in wl_data.get("items", [])}
+                        print(f"✓ Cargados {len(active_symbols)} símbolos desde {args.watchlist_file}: {', '.join(active_symbols)}")
+                    else:
+                        print(f"⚠️ {args.watchlist_file} no contiene símbolos válidos. Usando lista por defecto.")
+            except Exception as e:
+                print(f"⚠️ Error al leer {args.watchlist_file}: {e}. Usando lista por defecto.")
+        else:
+            print(f"ℹ️ Archivo {args.watchlist_file} no existe aún. Usando lista por defecto: {', '.join(active_symbols)}")
 
-    print(f"Símbolos activos : {', '.join(args.symbols)}")
+    configs = {sym: load_trident_symbol_config(sym) for sym in active_symbols}
+
+    print(f"Símbolos activos : {', '.join(active_symbols)}")
     print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
     print(f"Magic Number     : {MAGIC_NUMBER}")
     print(f"Filtro Noticias  : {'Desactivado (--no-news-filter)' if args.no_news_filter else 'Activo (NFP, CPI, FOMC + Spread Dinámico)'}")
-    print("Horario activo   : Londres (01:00-05:00) y NY (06:30-15:00 GMT-6)")
+    print("Horario activo   : Forex/Metales/Índices (01:00-05:00 / 06:30-15:00) | Acciones (08:30-15:00 GMT-6)")
     print("--------------------------------------------------")
     print("Perfiles de Configuración Activos:")
     for sym, cfg in configs.items():
+        st = cfg.get("stats") or {}
+        wl = watchlist_info.get(sym)
+        wl_str = f" | Score Escáner: {wl['score']}/100 ({wl['state_label']})" if wl else ""
         if cfg["is_optimized"]:
-            st = cfg["stats"] or {}
-            print(f"  ✓ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x | WR: {st.get('win_rate', 0)}% | PF: {st.get('profit_factor', 0)} | Net: +{st.get('net_r', 0)}R")
+            print(f"  ✓ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x | WR: {st.get('win_rate', 0)}% | PF: {st.get('profit_factor', 0)} | Net: +{st.get('net_r', 0)}R{wl_str}")
         else:
-            print(f"  ℹ️ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x [Estándar]")
+            print(f"  ℹ️ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x [Estándar]{wl_str}")
     print("==================================================\n")
 
     cfg_summary = "\n".join([
@@ -736,7 +785,7 @@ def main():
     startup_msg = (
         "🔱 <b>Bot MT5 TRIDENT 415 Iniciado</b>\n"
         f"Conectado a cuenta #{acc_login} | Balance: ${acc_bal:,.2f}\n"
-        f"Monitoreando: {', '.join(args.symbols)}\n"
+        f"Monitoreando: {', '.join(active_symbols)}\n"
         f"Magic: {MAGIC_NUMBER} | Riesgo: {RISK_PCT*100:.1f}%\n"
         f"<b>Perfiles activos:</b>\n{cfg_summary}"
     )
@@ -750,12 +799,10 @@ def main():
             # Cancelar órdenes pendientes que hayan expirado
             cancel_expired_pending_orders(configs)
 
-            # Monitorear según horario de sesión o con --force
-            if args.force or in_session(now_sv):
-                for sym in args.symbols:
+            # Monitorear según horario de sesión correspondiente a cada activo o con --force
+            for sym in active_symbols:
+                if args.force or in_session(now_sv, sym):
                     analyze_symbol(sym, state, configs[sym])
-            else:
-                pass  # Fuera de sesión Londres / NY
 
             time.sleep(15)  # Escaneo cada 15 segundos al ritmo de velas de 5 minutos
     except KeyboardInterrupt:

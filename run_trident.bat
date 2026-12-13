@@ -23,7 +23,12 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_trident_mt5.py --symbols AUDUSD EURUSD DEU40 GOLD USNDAQ100
+if "%~1"=="" (
+    :: Por defecto intenta cargar la Watchlist Semanal prioritaria (con fallback a lista base)
+    %PY_CMD% .\bot_trident_mt5.py --from-watchlist --symbols AUDUSD EURUSD DEU40 GOLD USNDAQ100
+) else (
+    %PY_CMD% .\bot_trident_mt5.py %*
+)
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

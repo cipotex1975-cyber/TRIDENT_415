@@ -84,3 +84,90 @@ TRIDENT 415 integra el módulo `bot_logger.py` para asegurar persistencia y audi
    ```powershell
    python bot_trident_mt5.py --symbols XAUUSD USDCHF USDJPY --no-file-log
    ```
+
+---
+
+## 6. Escáner Semanal Multi-Activo (`scan_trident_weekly.py`)
+
+Para maximizar las oportunidades sin sobrecargar la cuenta, el sistema incluye un **Escáner Cuantitativo Semanal** que audita más de 25 activos y clasifica los que presentan configuraciones de mayor probabilidad de rebote institucional.
+
+### Universos Analizados:
+1. **Forex Majors & Cruces:** `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `NZDUSD`, `USDCAD`, `USDCHF`, `EURJPY`, `GBPJPY`.
+2. **Metales & Energía:** `GOLD` (XAUUSD), `SILVER` (XAGUSD), `USOIL` (WTI).
+3. **Índices Globales:** `USNDAQ100`, `USA500`, `DEU40`.
+4. **Acciones Líderes (MegaCaps US):** `NVDA`, `AAPL`, `MSFT`, `AMZN`, `GOOGL`, `META`, `TSLA`.
+
+### Sistema de Puntuación (Score 0 a 100):
+* **Proximidad a Zonas 4H (55 pts):** Mide la distancia en múltiplos de ATR (14 periodos 4H) hacia la zona activa de soporte/resistencia:
+  * `0.0 ATR` (Dentro de zona): 55 pts (`🔥 EN ZONA`).
+  * `< 0.5 ATR` (Zona caliente): 45–54 pts (`🟡 ZONA CALIENTE`).
+  * `0.5 a 1.2 ATR` (Aproximación semanal): 30–44 pts (`🟢 APROXIMACIÓN`).
+  * `> 1.5 ATR` (Lejos): 0–15 pts (`⚪ LEJOS`).
+* **Tendencia 4H & EMA 50 (25 pts):** Evalúa la alineación del precio con la EMA50 y su pendiente. Penaliza sobre-extensiones mayores a 3 ATR.
+* **Eficiencia de Spread (20 pts):** Bonifica activos donde el spread representa menos del 3% del ATR 4H y penaliza spreads excesivos.
+
+### Reportes con Gráficos 4H en Telegram:
+Para los activos del Top 3 a 5 con estado `🔥 EN ZONA` o `🟡 ZONA CALIENTE`, el escáner genera automáticamente una captura gráfica técnica de alta resolución en tema oscuro mostrando:
+* Velas 4H de los últimos 2 meses.
+* Línea azul de la EMA50 institucional.
+* Franjas de Soporte (verde) y Resistencia (rojo).
+* Precio actual y etiqueta con la zona objetivo TRIDENT.
+* Distancia en ATR y pips.
+
+### Formas de Ejecución del Escáner:
+1. **Modo Continuo para VPS (`--daemon`):**
+   ```cmd
+   run_scanner.bat
+   ```
+   *(O directamente: `python scan_trident_weekly.py --daemon`)*.  
+   Queda en reposo en el VPS sin consumir CPU y se activa de forma autónoma todos los **domingos entre 12:00 PM y 06:00 PM GMT-6** (antes de la apertura de los mercados asiáticos) o cuando hayan transcurrido más de 6 días desde el último escaneo.
+2. **Escaneo Inmediato Manual (`--now`):**
+   ```cmd
+   run_scanner.bat --now
+   ```
+3. **Filtrar por Categoría Específica:**
+   ```cmd
+   python scan_trident_weekly.py --categories STOCKS INDICES --now
+   ```
+
+---
+
+## 7. Auto-Carga de Watchlist en `bot_trident_mt5.py`
+
+El bot TRIDENT puede leer de forma transparente los activos seleccionados por el escáner sin necesidad de escribirlos a mano:
+
+```cmd
+run_trident.bat
+```
+*(O por línea de comando: `python bot_trident_mt5.py --from-watchlist`)*.
+
+* Lee `watchlist_trident.json`.
+* Si la watchlist existe y está actualizada, monitorea los activos recomendados y muestra su Score y Estado en la consola.
+* Si el archivo no existe aún, conmuta automáticamente a la lista base por defecto (`AUDUSD`, `EURUSD`, `DEU40`, `GOLD`, `USNDAQ100`).
+
+---
+
+## 8. Horarios de Negociación Específicos por Activo
+
+Para evitar operar en horarios ilíquidos o con spreads ampliados:
+
+* **Forex, Metales e Índices:**
+  * Sesión Londres: 01:00 AM a 05:00 AM GMT-6.
+  * Sesión Nueva York: 06:30 AM a 03:00 PM GMT-6.
+* **Acciones de Wall Street (`#AAPL`, `#NVDA`, `#MSFT`, etc.):**
+  * Horario oficial de mercado: **08:30 AM a 03:00 PM GMT-6**.  
+  *(El bot ignora la sesión europea para acciones, garantizando spreads ajustados y volumen real de Nueva York).*
+
+---
+
+## 9. Lanzador Maestro de la Flota en VPS (`run_fleet.bat`)
+
+Para operar 100% desatendido en VPS, ejecuta:
+```cmd
+run_fleet.bat
+```
+Inicia 4 procesos en ventanas independientes:
+1. `BOT JUDAS SWING` (EURUSD, AUDUSD, USDCAD en sesión europea).
+2. `BOT SCALP-SURFER` (USNDAQ100, GOLD, AUDUSD en 1M).
+3. `BOT TRIDENT 415` (Activos dinámicos de la Watchlist semanal).
+4. `SCANNER SEMANAL TRIDENT` (Daemon en segundo plano esperando el fin de semana).

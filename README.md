@@ -24,19 +24,23 @@ Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
 
 ## 📁 Componentes del Sistema
 
-1. **`bot_trident_mt5.py`:** Bot de ejecución automática de la estrategia **TRIDENT 415** (4H $\to$ 15M $\to$ 5M) para MetaTrader 5 (MT5). Coloca órdenes pendientes Limit al 40% de retroceso, gestiona cancelación por timeout (30 min) y opera con RR 1:2.0. Magic Number: `415002`.
-2. **`bot_scalp_mt5.py`:** Bot de ejecución algorítmica ultra-rápida conectado a MetaTrader 5 (MT5). Ejecuta la estrategia institucional **SCALP-SURFER SMC** con sincronía 1H / 15M / 1M. Magic Number: `415001`.
-3. **`monitor_mtf.py`:** Monitor continuo en vivo para Render (Web Service gratuito con keep-alive). Monitorea los 5 activos, calcula automáticamente el tamaño de posición (lotes/microlotes) y envía gráficos a Telegram.
-4. **`backtest_scalp.py`:** Motor de simulación y backtesting multi-temporal (1H, 15M, 1M) para SCALP-SURFER SMC con generación automática de curvas de capital y test comparativo A/B (`--no-1h-filter`).
-5. **`download_dukascopy.py`:** Descargador gratuito de datos históricos de Dukascopy en formato CSV (sin límites ni API key, soporta 1min, 5min, 15min, 1h, 4h).
-6. **`backtest.py`:** Motor de simulación histórica de la estrategia TRIDENT 415 con curva de capital y métricas de rendimiento.
-7. **`xauusd_mtf_sr.pine`:** Indicador completo para TradingView en Pine Script v5 con alertas JSON webhook.
-8. **`TRIDENT_MT5_MANUAL.md`:** Manual de instalación, configuración y ejecución del bot MT5 para TRIDENT 415.
-9. **`SCALP_SURFER_MANUAL.md`:** Manual institucional de la estrategia SCALP-SURFER SMC (Filtro 1H, Semáforo 15M, Sweeps y CHoCH en 1M con métricas validadas).
-10. **`MT5_BOT_MANUAL.md`:** Guía de operación, instalación y ejecución del bot MT5 de scalping en Windows y VPS.
-11. **`optimize_scalp.py`:** Optimizador cuantitativo multi-núcleo (Grid Search paralelo) para calibrar R:R, Lookback de barrida, tiempo de espera CHoCH y colchón ATR de SL, con generación de heatmaps y exportación a JSON.
-12. **`OPTIMIZER_MANUAL.md`:** Manual completo del optimizador de parámetros, interpretación de mapas de calor e integración directa con MT5.
-13. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.
-14. **`bot_judas_mt5.py`:** Bot MT5 autónomo para la estrategia institucional **JUDAS SWING** (Apertura de Frankfurt y Londres 01:00 - 03:30 GMT-6). Opera barridas de rangos asiáticos con Magic Number `415003`.
-15. **`backtest_judas.py` & `optimize_judas.py`:** Motor y optimizador paralelo multi-núcleo para Judas Swing con generación de reportes HTML interactivos y exportación JSON.
-16. **`JUDAS_MANUAL.md`:** Manual operativo y fundamentos cuantitativos del Judas Swing en EURUSD (PF 1.54, +138.26%) y DEU40 (PF 1.10, +24.34%).
+1. **`bot_trident_mt5.py`:** Bot de ejecución automática de la estrategia **TRIDENT 415** (4H $\to$ 15M $\to$ 5M) para MetaTrader 5 (MT5). Coloca órdenes pendientes Limit al 40% de retroceso, gestiona cancelación por timeout (30 min), opera con RR 1:2.0 y soporta carga dinámica de activos recomendados con `--from-watchlist`. Magic Number: `415002`.
+2. **`scan_trident_weekly.py`:** Escáner semanal multi-activo (Forex, Metales, Índices y Acciones Líderes como NVDA, AAPL). Clasifica oportunidades con un Opportunity Score (0-100), genera gráficos técnicos 4H en tema oscuro enviados a Telegram y exporta la selección a `watchlist_trident.json`.
+3. **`run_scanner.bat`:** Lanzador por lotes del escáner semanal con soporte para modo continuo `--daemon` (ideal para VPS, chequeo autónomo los domingos) o escaneo manual inmediato (`--now`).
+4. **`run_fleet.bat`:** Lanzador maestro de la flota institucional completa en 4 ventanas independientes: Bot Judas, Bot Scalp-Surfer, Bot Trident y Escáner Semanal en background.
+5. **`bot_scalp_retest_mt5.py`:** Bot de scalping ultra-rápido sobre retesteos post-CHoCH con Fibo limit en 1M. Magic Number: `415003`.
+6. **`bot_scalp_mt5.py`:** Bot de ejecución algorítmica ultra-rápida conectado a MetaTrader 5 (MT5). Ejecuta la estrategia institucional **SCALP-SURFER SMC** con sincronía 1H / 15M / 1M. Magic Number: `415001`.
+7. **`monitor_mtf.py`:** Monitor continuo en vivo para Render (Web Service gratuito con keep-alive). Monitorea los 5 activos, calcula automáticamente el tamaño de posición (lotes/microlotes) y envía gráficos a Telegram.
+8. **`backtest_scalp.py`:** Motor de simulación y backtesting multi-temporal (1H, 15M, 1M) para SCALP-SURFER SMC con generación automática de curvas de capital y test comparativo A/B (`--no-1h-filter`).
+9. **`download_dukascopy.py`:** Descargador gratuito de datos históricos de Dukascopy en formato CSV (sin límites ni API key, soporta 1min, 5min, 15min, 1h, 4h).
+10. **`backtest.py`:** Motor de simulación histórica de la estrategia TRIDENT 415 con curva de capital y métricas de rendimiento.
+11. **`xauusd_mtf_sr.pine`:** Indicador completo para TradingView en Pine Script v5 con alertas JSON webhook.
+12. **`TRIDENT_MT5_MANUAL.md`:** Manual de instalación, configuración, escáner semanal multi-activo y ejecución del bot MT5 para TRIDENT 415.
+13. **`SCALP_SURFER_MANUAL.md`:** Manual institucional de la estrategia SCALP-SURFER SMC (Filtro 1H, Semáforo 15M, Sweeps y CHoCH en 1M con métricas validadas).
+14. **`MT5_BOT_MANUAL.md`:** Guía de operación, instalación y ejecución del bot MT5 de scalping en Windows y VPS.
+15. **`optimize_scalp.py`:** Optimizador cuantitativo multi-núcleo (Grid Search paralelo) para calibrar R:R, Lookback de barrida, tiempo de espera CHoCH y colchón ATR de SL, con generación de heatmaps y exportación a JSON.
+16. **`OPTIMIZER_MANUAL.md`:** Manual completo del optimizador de parámetros, interpretación de mapas de calor e integración directa con MT5.
+17. **`BACKTEST_MANUAL.md`:** Manual paso a paso para descargar datos y realizar simulaciones.
+18. **`bot_judas_mt5.py`:** Bot MT5 autónomo para la estrategia institucional **JUDAS SWING** (Apertura de Frankfurt y Londres 01:00 - 03:30 GMT-6). Opera barridas de rangos asiáticos con Magic Number `415003`.
+19. **`backtest_judas.py` & `optimize_judas.py`:** Motor y optimizador paralelo multi-núcleo para Judas Swing con generación de reportes HTML interactivos y exportación JSON.
+20. **`JUDAS_MANUAL.md`:** Manual operativo y fundamentos cuantitativos del Judas Swing en EURUSD (PF 1.54, +138.26%) y DEU40 (PF 1.10, +24.34%).

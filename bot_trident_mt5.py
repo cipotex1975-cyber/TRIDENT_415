@@ -176,16 +176,6 @@ def send_telegram(msg: str, chart_bytes: Optional[bytes] = None):
         print(f"[Telegram Error] {e}")
 
 
-def in_session(dt: datetime) -> bool:
-    """Verifica si la hora actual está dentro de las sesiones de Londres o Nueva York (Lunes a Viernes)."""
-    if dt.weekday() >= 5:  # Sábado o Domingo cerrado para Forex/Metales
-        return False
-    t = dt.time()
-    for s_start, s_end in SESSIONS_GMT6:
-        if s_start <= t <= s_end:
-            return True
-    return False
-
 
 def get_rates_df(symbol: str, timeframe, n_bars: int = 150) -> pd.DataFrame:
     """Extrae velas directamente desde el terminal MT5 local."""

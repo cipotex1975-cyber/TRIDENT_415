@@ -119,34 +119,46 @@ DEFAULT_CONFIG = {
 
 def load_trident_symbol_config(symbol: str) -> dict:
     """Carga configuración óptima desde config_trident_<SYMBOL>.json si existe, o devuelve valores por defecto."""
-    sym_clean = symbol.replace("/", "").replace("_", "").replace(".", "").upper()
-    config_file = f"config_trident_{sym_clean}.json"
+    sym_clean = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+
+    candidates = [
+        f"config_trident_{sym_clean}.json",
+    ]
+    if any(k in sym_clean for k in ["NDAQ", "NAS", "USTEC", "USA100", "US100"]):
+        candidates.extend(["config_trident_USNDAQ100.json", "config_trident_USA100.json"])
+    if any(k in sym_clean for k in ["US500", "USA500", "SPX"]):
+        candidates.extend(["config_trident_USA500.json", "config_trident_US500.json"])
+    if any(k in sym_clean for k in ["GER40", "DEU40", "DAX"]):
+        candidates.extend(["config_trident_DEU40.json", "config_trident_GER40.json"])
+    if any(k in sym_clean for k in ["GOLD", "XAU"]):
+        candidates.extend(["config_trident_GOLD.json", "config_trident_XAUUSD.json"])
 
     cfg = dict(DEFAULT_CONFIG)
     cfg["symbol"] = symbol
     cfg["is_optimized"] = False
     cfg["stats"] = None
 
-    if os.path.exists(config_file):
-        try:
-            with open(config_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                params = data.get("parameters", data)
-                cfg["lookback_4h"] = int(params.get("lookback_4h", DEFAULT_CONFIG["lookback_4h"]))
-                cfg["zone_atr_mult"] = float(params.get("zone_atr_mult", DEFAULT_CONFIG["zone_atr_mult"]))
-                cfg["zone_tolerance"] = float(params.get("zone_tolerance", DEFAULT_CONFIG["zone_tolerance"]))
-                cfg["wick_ratio_15m"] = float(params.get("wick_ratio_15m", DEFAULT_CONFIG["wick_ratio_15m"]))
-                cfg["limit_retrace"] = float(params.get("limit_retrace", DEFAULT_CONFIG["limit_retrace"]))
-                cfg["rr_ratio"] = float(params.get("rr_ratio", DEFAULT_CONFIG["rr_ratio"]))
-                cfg["sl_buffer_atr"] = float(params.get("sl_buffer_atr", DEFAULT_CONFIG["sl_buffer_atr"]))
-                cfg["valid_window_5m"] = int(params.get("valid_window_5m", DEFAULT_CONFIG["valid_window_5m"]))
-                cfg["pending_timeout_minutes"] = int(params.get("pending_timeout_minutes", params.get("limit_activation_window", 6) * 5))
-                cfg["cooldown_minutes"] = int(params.get("cooldown_minutes", DEFAULT_CONFIG["cooldown_minutes"]))
-                cfg["stats"] = data.get("stats")
-                cfg["is_optimized"] = True
-                return cfg
-        except Exception as e:
-            print(f"[Config Warning] Error al leer {config_file}: {e}. Usando valores por defecto.")
+    for config_file in candidates:
+        if os.path.exists(config_file):
+            try:
+                with open(config_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    params = data.get("parameters", data)
+                    cfg["lookback_4h"] = int(params.get("lookback_4h", DEFAULT_CONFIG["lookback_4h"]))
+                    cfg["zone_atr_mult"] = float(params.get("zone_atr_mult", DEFAULT_CONFIG["zone_atr_mult"]))
+                    cfg["zone_tolerance"] = float(params.get("zone_tolerance", DEFAULT_CONFIG["zone_tolerance"]))
+                    cfg["wick_ratio_15m"] = float(params.get("wick_ratio_15m", DEFAULT_CONFIG["wick_ratio_15m"]))
+                    cfg["limit_retrace"] = float(params.get("limit_retrace", DEFAULT_CONFIG["limit_retrace"]))
+                    cfg["rr_ratio"] = float(params.get("rr_ratio", DEFAULT_CONFIG["rr_ratio"]))
+                    cfg["sl_buffer_atr"] = float(params.get("sl_buffer_atr", DEFAULT_CONFIG["sl_buffer_atr"]))
+                    cfg["valid_window_5m"] = int(params.get("valid_window_5m", DEFAULT_CONFIG["valid_window_5m"]))
+                    cfg["pending_timeout_minutes"] = int(params.get("pending_timeout_minutes", params.get("limit_activation_window", 6) * 5))
+                    cfg["cooldown_minutes"] = int(params.get("cooldown_minutes", DEFAULT_CONFIG["cooldown_minutes"]))
+                    cfg["stats"] = data.get("stats")
+                    cfg["is_optimized"] = True
+                    return cfg
+            except Exception as e:
+                print(f"[Config Warning] Error al leer {config_file}: {e}. Usando valores por defecto.")
 
     return cfg
 

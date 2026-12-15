@@ -49,19 +49,36 @@ SYMBOL_CURRENCIES = {
 # Umbrales máximos de spread permitidos por símbolo (en puntos del broker FxPro)
 # Si el broker amplía el spread por encima de esto, se aborta inmediatamente la entrada
 DEFAULT_MAX_SPREADS = {
+    # Metales y Energía
     "GOLD": 35,     # 35 puntos (ej. 0.35 USD en Oro)
     "XAUUSD": 35,
+    "SILVER": 50,   # 50 puntos (ej. 0.05 USD en Plata)
+    "XAGUSD": 50,
+    "USOIL": 50,
+    "WTI": 50,
+    # Forex Majors y Cruces
     "EURUSD": 20,   # 2.0 pips
     "USDJPY": 22,   # 2.2 pips
     "GBPUSD": 25,
     "AUDUSD": 25,
     "USDCAD": 25,
     "USDCHF": 25,
-    # Índices EE.UU. (en puntos de cotización broker MT5, ej. 2.0 a 2.5 pts)
+    "NZDUSD": 35,   # 3.5 pips
+    "EURJPY": 30,
+    "GBPJPY": 35,
+    # Índices EE.UU. (en puntos de cotización broker MT5, ej. 1.5 a 2.5 pts)
+    "USNDAQ100": 250,
     "USA100": 250,
     "USTEC": 250,
     "NAS100": 250,
     "US100": 250,
+    "USA500": 100,
+    "US500": 100,
+    "SPX500": 100,
+    # Índices Europa
+    "DEU40": 200,
+    "GER40": 200,
+    "DAX40": 200,
 }
 
 
@@ -242,6 +259,23 @@ def is_spread_acceptable(symbol: str, current_spread: int, custom_max: Optional[
     Verifica si el spread actual en puntos está dentro del límite permitido.
     Retorna (es_aceptable, spread_actual, spread_maximo).
     """
-    clean_sym = symbol.replace("/", "").replace(".", "").upper()
-    max_allowed = custom_max or DEFAULT_MAX_SPREADS.get(clean_sym, 30)
+    clean_sym = symbol.replace("/", "").replace(".", "").replace("#", "").upper()
+
+    max_allowed = custom_max
+    if max_allowed is None:
+        if clean_sym in DEFAULT_MAX_SPREADS:
+            max_allowed = DEFAULT_MAX_SPREADS[clean_sym]
+        elif any(k in clean_sym for k in ["NDAQ", "NAS", "USTEC", "USA100", "US100"]):
+            max_allowed = 250
+        elif any(k in clean_sym for k in ["US500", "USA500", "SPX"]):
+            max_allowed = 100
+        elif any(k in clean_sym for k in ["GER40", "DEU40", "DAX"]):
+            max_allowed = 200
+        elif "SILVER" in clean_sym or "XAG" in clean_sym:
+            max_allowed = 50
+        elif "OIL" in clean_sym or "WTI" in clean_sym:
+            max_allowed = 50
+        else:
+            max_allowed = 30
+
     return (current_spread <= max_allowed), current_spread, max_allowed

@@ -14,12 +14,15 @@ Características clave:
 """
 
 import argparse
+import html
 import json
 import math
 import os
+import re
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, time as dtime, timedelta, timezone
 
@@ -81,6 +84,18 @@ def send_telegram(msg: str):
 
         with urllib.request.urlopen(req, data=payload, context=ctx, timeout=5) as r:
             pass
+    except urllib.error.HTTPError as he:
+        if he.code == 400:
+            try:
+                plain_msg = re.sub(r'<[^>]+>', '', msg)
+                payload = json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": plain_msg}).encode("utf-8")
+                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, data=payload, context=ctx, timeout=5) as r:
+                    pass
+            except Exception as e2:
+                print(f"[Telegram Error Retry] {e2}")
+        else:
+            print(f"[Telegram Error] {he}")
     except Exception as e:
         print(f"[Telegram Error] {e}")
 
@@ -603,6 +618,7 @@ def execute_trade(
     if dry_run:
         print("[DRY RUN] Orden simulada exitosamente.")
         sym_state["cycle_traded"] = True
+        safe_details = html.escape(audit_details) if audit_details else ""
         send_telegram(
             f"🏛️ <b>[DRY-RUN] JUDAS SWING DETECTADO: {symbol}</b>\n"
             f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
@@ -610,7 +626,7 @@ def execute_trade(
             f"SL: {sl_price} | TP: {tp_price} (R:R 1:{eff_rr})\n"
             f"Lotes sugeridos: {lots} (Riesgo: {RISK_PCT*100:.1f}%)\n"
             f"Macro H1: <b>{macro_trend}</b>\n"
-            f"Detalle: <code>{audit_details}</code>\n"
+            f"Detalle: <code>{safe_details}</code>\n"
             f"Modo: Simulación (Dry-Run)"
         )
         return
@@ -682,6 +698,7 @@ def execute_trade(
             except Exception as le:
                 print(f"[Logger Warning] {le}")
 
+        safe_details = html.escape(audit_details) if audit_details else ""
         send_telegram(
             f"🏛️ <b>JUDAS SWING TRIGGERED: {symbol}</b>\n"
             f"Tipo: <b>{order_type}</b> ({conf['entry_mode'].upper()})\n"
@@ -689,7 +706,7 @@ def execute_trade(
             f"SL: {sl_price} | TP: {tp_price} (R:R 1:{eff_rr})\n"
             f"Lotes: {lots} (Riesgo: {RISK_PCT*100:.1f}%)\n"
             f"Macro H1: <b>{macro_trend}</b>\n"
-            f"Detalle: <code>{audit_details}</code>\n"
+            f"Detalle: <code>{safe_details}</code>\n"
             f"Magic: {MAGIC_NUMBER}"
         )
     else:

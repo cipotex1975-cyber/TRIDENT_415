@@ -137,6 +137,10 @@ def download_historical_data(
 
     os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
 
+    out_dir = os.path.dirname(output_file)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+
     # Revisar si el archivo ya existe para reanudar o crear nuevo
     mode = "w"
     existing_dates = set()

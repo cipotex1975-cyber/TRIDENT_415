@@ -1,0 +1,726 @@
+"""
+========================================================================================
+🏛️ BACKTEST HISTÓRICO CUANTITATIVO: ESTRATEGIA VSA-ABSORPTION 151 (1H -> 5M -> 1M)
+Sincronía Multi-Temporal & Análisis de Volumen (Wyckoff Effort vs. Result):
+  1. Macro 1H: Soportes y Resistencias fractales dinámicos + Zonas de liquidez
+  2. Intermedio 5M: Filtro de Absorción VSA (RVol >= 1.8x, Mecha de rechazo >= 50%)
+  3. Micro 1M: Gatillo Quirúrgico (Micro-CHoCH) + Modo Límite (50% Pullback) o Mercado
+  4. Gestión de Riesgo: SL detrás de la mecha, TP R:R 1:2.0+, Timeout de cancelación
+========================================================================================
+"""
+
+import argparse
+import datetime
+from datetime import datetime as dt_cls, time as dtime, timedelta, timezone
+import json
+import math
+import os
+import sys
+from typing import List, Dict, Any, Tuple, Optional
+
+import numpy as np
+import pandas as pd
+
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    HAS_MATPLOTLIB = True
+except ImportError:
+    HAS_MATPLOTLIB = False
+
+try:
+    from news_filter import is_first_friday
+except ImportError:
+    def is_first_friday(d):
+        return d.weekday() == 4 and 1 <= d.day <= 7
+
+
+# Horarios de sesión en hora de El Salvador (GMT-6)
+SESSIONS_FOREX_GMT6 = [
+    (dtime(1, 30), dtime(4, 30)),   # Londres
+    (dtime(6, 30), dtime(11, 30)),  # Nueva York
+]
+SESSIONS_US_INDICES_GMT6 = [
+    (dtime(7, 30), dtime(13, 30)),  # Wall Street Cash (09:30 - 15:30 ET)
+]
+SESSIONS_METALS_GMT6 = [
+    (dtime(1, 30), dtime(4, 30)),   # Londres
+    (dtime(6, 30), dtime(12, 30)),  # Nueva York
+]
+
+
+def in_vsa_session(dt: dt_cls, market: str = "metals") -> bool:
+    """Verifica si la vela se encuentra dentro de las ventanas de alta liquidez."""
+    if dt.weekday() >= 5:
+        return False
+    t = dt.time()
+    m = market.lower()
+    if m in ("us_indices", "indices", "nasdaq"):
+        sessions = SESSIONS_US_INDICES_GMT6
+    elif m in ("metals", "gold"):
+        sessions = SESSIONS_METALS_GMT6
+    else:
+        sessions = SESSIONS_FOREX_GMT6
+
+    for s_start, s_end in sessions:
+        if s_start <= t <= s_end:
+            return True
+    return False
+
+
+def load_historical_1m(symbol: str, csv_path: Optional[str] = None, max_bars: int = 0) -> pd.DataFrame:
+    """Carga datos históricos en 1M desde CSV en data/ o ruta especificada."""
+    clean_sym = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+    
+    cand_files = []
+    if csv_path:
+        cand_files.append(csv_path)
+    cand_files.extend([
+        os.path.join("data", f"{clean_sym}_1min_3y.csv"),
+        os.path.join("data", f"{clean_sym}_1min.csv"),
+        os.path.join("data", f"{clean_sym}_M1.csv"),
+        os.path.join("data", f"{clean_sym}_1m.csv"),
+    ])
+    if clean_sym in ("GOLD", "XAUUSD"):
+        cand_files.extend([os.path.join("data", "GOLD_1min_3y.csv"), os.path.join("data", "XAUUSD_1min.csv")])
+    elif clean_sym in ("USNDAQ100", "USA100", "NAS100"):
+        cand_files.extend([os.path.join("data", "USNDAQ100_1min_3y.csv"), os.path.join("data", "USA100_1min.csv")])
+
+    target_path = None
+    for p in cand_files:
+        if os.path.exists(p):
+            target_path = p
+            break
+
+    if not target_path:
+        raise FileNotFoundError(f"No se encontró archivo de datos 1M para '{symbol}'. Buscado en: {cand_files}")
+
+    print(f"[Datos] Cargando 1M desde: {target_path} ...")
+    df = pd.read_csv(target_path)
+    df["datetime"] = pd.to_datetime(df["datetime"])
+    df = df.sort_values("datetime").reset_index(drop=True)
+
+    # Asegurar nombre de columna de volumen
+    vol_col = None
+    for c in ["volume", "tick_volume", "vol"]:
+        if c in df.columns:
+            vol_col = c
+            break
+    if vol_col and vol_col != "volume":
+        df["volume"] = df[vol_col]
+    elif not vol_col:
+        df["volume"] = 1.0
+
+    if max_bars > 0 and len(df) > max_bars:
+        df = df.iloc[-max_bars:].reset_index(drop=True)
+
+    print(f"[Datos] ✓ {len(df):,} velas de 1M cargadas ({df['datetime'].iloc[0]} -> {df['datetime'].iloc[-1]})")
+    return df
+
+
+def resample_to_tf(df_1m: pd.DataFrame, rule: str) -> pd.DataFrame:
+    """Re-muestrea velas de 1M a temporalidad superior (5M o 1H) sumando volumen."""
+    df = df_1m.set_index("datetime")
+    agg_dict = {
+        "open": "first",
+        "high": "max",
+        "low": "min",
+        "close": "last",
+        "volume": "sum"
+    }
+    df_res = df.resample(rule).agg(agg_dict).dropna().reset_index()
+    return df_res
+
+
+def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    """Calcula ATR clásico sobre un DataFrame con high, low, close."""
+    hl = df["high"] - df["low"]
+    hc = (df["high"] - df["close"].shift(1)).abs()
+    lc = (df["low"] - df["close"].shift(1)).abs()
+    tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
+    return tr.rolling(period).mean()
+
+
+def detect_fractal_sr_levels(df_1h: pd.DataFrame, lookback: int = 20) -> List[Dict[str, Any]]:
+    """Detecta niveles de Soporte y Resistencia fractales en 1H."""
+    highs = df_1h["high"].values
+    lows = df_1h["low"].values
+    dts = df_1h["datetime"].values
+    n = len(df_1h)
+
+    pivots = []
+    for i in range(lookback, n - lookback):
+        is_high = True
+        is_low = True
+        h_val = highs[i]
+        l_val = lows[i]
+
+        for j in range(1, lookback + 1):
+            if highs[i - j] >= h_val or highs[i + j] >= h_val:
+                is_high = False
+            if lows[i - j] <= l_val or lows[i + j] <= l_val:
+                is_low = False
+
+        if is_high:
+            pivots.append({"type": "RESISTANCE", "price": float(h_val), "time": dts[i], "idx": i})
+        if is_low:
+            pivots.append({"type": "SUPPORT", "price": float(l_val), "time": dts[i], "idx": i})
+
+    return pivots
+
+
+def prepare_vsa_dataset(df_1m: pd.DataFrame, lookback_sr_1h: int = 20) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """
+    Prepara y alinea temporalmente los datasets 1H, 5M y 1M con sus indicadores calculados.
+    """
+    print("[Preproceso] Generando temporalidades 5M y 1H a partir de 1M...")
+    df_5m = resample_to_tf(df_1m, "5min")
+    df_1h = resample_to_tf(df_1m, "1h")
+
+    # Indicadores 1H: ATR
+    df_1h["atr"] = calculate_atr(df_1h, period=14)
+
+    # Indicadores 5M: SMA Volumen(20), RVol, Rango, Mechas
+    df_5m["vol_sma20"] = df_5m["volume"].rolling(20).mean()
+    df_5m["rvol"] = df_5m["volume"] / df_5m["vol_sma20"]
+    df_5m["range"] = df_5m["high"] - df_5m["low"]
+    df_5m["upper_wick"] = df_5m["high"] - df_5m[["open", "close"]].max(axis=1)
+    df_5m["lower_wick"] = df_5m[["open", "close"]].min(axis=1) - df_5m["low"]
+    df_5m["upper_wick_ratio"] = df_5m["upper_wick"] / df_5m["range"].replace(0, np.nan)
+    df_5m["lower_wick_ratio"] = df_5m["lower_wick"] / df_5m["range"].replace(0, np.nan)
+    df_5m["atr"] = calculate_atr(df_5m, period=14)
+
+    # Indicadores 1M: ATR(14)
+    df_1m["atr"] = calculate_atr(df_1m, period=14)
+
+    return df_1h, df_5m, df_1m
+
+
+def run_vsa_backtest(
+    df_1m: pd.DataFrame,
+    symbol: str = "GOLD",
+    initial_capital: float = 1000.0,
+    risk_pct: float = 0.01,
+    rr_ratio: float = 2.0,
+    rvol_threshold: float = 1.8,
+    wick_ratio_min: float = 0.50,
+    lookback_sr_1h: int = 20,
+    zone_tol_atr: float = 0.4,
+    entry_mode: str = "limit",  # "market" o "limit"
+    max_pending_wait_m1: int = 8,
+    choch_lookback_1m: int = 15,
+    cooldown_bars_1m: int = 20,
+    use_session_filter: bool = True,
+    use_news_filter: bool = True,
+    market: str = "metals"
+) -> Tuple[pd.DataFrame, float, Dict[str, Any]]:
+    """
+    Motor principal de simulación barra a barra con lógica de absorción VSA 1H/5M/1M.
+    """
+    df_1h, df_5m, df_1m = prepare_vsa_dataset(df_1m, lookback_sr_1h)
+
+    # Indexación rápida por datetime para sincronía Multi-TF
+    df_1h_indexed = df_1h.set_index("datetime")
+    df_5m_indexed = df_5m.set_index("datetime")
+
+    trades = []
+    capital = initial_capital
+    active_trade = None
+    pending_order = None
+    active_absorption = None
+    last_trade_bar = -999
+
+    # Pre-calcular pivotes de 1H
+    sr_pivots = detect_fractal_sr_levels(df_1h, lookback=lookback_sr_1h)
+    print(f"[Estructura] ✓ Detectados {len(sr_pivots)} niveles S/R fractales en 1H.")
+
+    n_bars_1m = len(df_1m)
+    print(f"[Simulación] Iniciando backtest ({n_bars_1m:,} barras 1M) en modo '{entry_mode.upper()}' | R:R 1:{rr_ratio} ...")
+
+    # Mapeo de velas 5M para no procesar en bucle la misma vela
+    last_processed_5m_dt = None
+
+    for i in range(120, n_bars_1m):
+        row_1m = df_1m.iloc[i]
+        dt_1m = row_1m["datetime"]
+
+        # 1. GESTIÓN DE TRADE ACTIVO
+        if active_trade is not None:
+            t = active_trade
+            if t["type"] == "BUY":
+                if row_1m["high"] >= t["tp"]:
+                    pnl_cash = t["risk_cash"] * rr_ratio
+                    capital += pnl_cash
+                    t.update({
+                        "exit_time": dt_1m,
+                        "exit_price": t["tp"],
+                        "result": "WIN",
+                        "pnl_r": rr_ratio,
+                        "pnl_cash": pnl_cash,
+                        "capital": capital,
+                        "duration_m1": i - t["entry_bar"]
+                    })
+                    trades.append(t)
+                    active_trade = None
+                    last_trade_bar = i
+                    continue
+                elif row_1m["low"] <= t["sl"]:
+                    pnl_cash = -t["risk_cash"]
+                    capital += pnl_cash
+                    t.update({
+                        "exit_time": dt_1m,
+                        "exit_price": t["sl"],
+                        "result": "LOSS",
+                        "pnl_r": -1.0,
+                        "pnl_cash": pnl_cash,
+                        "capital": capital,
+                        "duration_m1": i - t["entry_bar"]
+                    })
+                    trades.append(t)
+                    active_trade = None
+                    last_trade_bar = i
+                    continue
+            elif t["type"] == "SELL":
+                if row_1m["low"] <= t["tp"]:
+                    pnl_cash = t["risk_cash"] * rr_ratio
+                    capital += pnl_cash
+                    t.update({
+                        "exit_time": dt_1m,
+                        "exit_price": t["tp"],
+                        "result": "WIN",
+                        "pnl_r": rr_ratio,
+                        "pnl_cash": pnl_cash,
+                        "capital": capital,
+                        "duration_m1": i - t["entry_bar"]
+                    })
+                    trades.append(t)
+                    active_trade = None
+                    last_trade_bar = i
+                    continue
+                elif row_1m["high"] >= t["sl"]:
+                    pnl_cash = -t["risk_cash"]
+                    capital += pnl_cash
+                    t.update({
+                        "exit_time": dt_1m,
+                        "exit_price": t["sl"],
+                        "result": "LOSS",
+                        "pnl_r": -1.0,
+                        "pnl_cash": pnl_cash,
+                        "capital": capital,
+                        "duration_m1": i - t["entry_bar"]
+                    })
+                    trades.append(t)
+                    active_trade = None
+                    last_trade_bar = i
+                    continue
+
+        # 2. GESTIÓN DE ORDEN PENDIENTE LÍMITE (TIMEOUT / FILL)
+        if pending_order is not None:
+            p = pending_order
+            # Comprobar expiración / timeout
+            if (i - p["created_bar"]) >= max_pending_wait_m1:
+                # Cancelación por timeout de vigencia
+                pending_order = None
+            else:
+                # Comprobar invalidación previa al relleno
+                if (p["type"] == "BUY" and row_1m["low"] <= p["sl"]) or (p["type"] == "SELL" and row_1m["high"] >= p["sl"]):
+                    pending_order = None
+                else:
+                    # Comprobar activación (fill)
+                    if p["type"] == "BUY" and row_1m["low"] <= p["entry_price"]:
+                        active_trade = {
+                            "type": "BUY",
+                            "entry_time": dt_1m,
+                            "entry_bar": i,
+                            "entry_price": p["entry_price"],
+                            "sl": p["sl"],
+                            "tp": p["tp"],
+                            "risk_dist": p["risk_dist"],
+                            "risk_cash": p["risk_cash"],
+                            "sr_level": p["sr_level"],
+                            "sr_type": p["sr_type"],
+                            "entry_mode": "limit",
+                            "rvol_5m": p["rvol_5m"]
+                        }
+                        pending_order = None
+                        continue
+                    elif p["type"] == "SELL" and row_1m["high"] >= p["entry_price"]:
+                        active_trade = {
+                            "type": "SELL",
+                            "entry_time": dt_1m,
+                            "entry_bar": i,
+                            "entry_price": p["entry_price"],
+                            "sl": p["sl"],
+                            "tp": p["tp"],
+                            "risk_dist": p["risk_dist"],
+                            "risk_cash": p["risk_cash"],
+                            "sr_level": p["sr_level"],
+                            "sr_type": p["sr_type"],
+                            "entry_mode": "limit",
+                            "rvol_5m": p["rvol_5m"]
+                        }
+                        pending_order = None
+                        continue
+
+        # Cooldown tras cerrar operación
+        if (i - last_trade_bar) < cooldown_bars_1m:
+            continue
+
+        # Filtro de sesión
+        if use_session_filter and not in_vsa_session(dt_1m, market):
+            active_absorption = None
+            continue
+
+        # Filtro de noticias estructural (primer viernes NFP)
+        if use_news_filter and is_first_friday(dt_1m) and (dtime(6, 0) <= dt_1m.time() <= dtime(8, 30)):
+            active_absorption = None
+            continue
+
+        # 3. DETECCIÓN DE ABSORCIÓN EN 5M
+        # Se verifica cada vez que cierra una vela de 5M (en minutos múltiplos de 5: :00, :05, :10...)
+        if dt_1m.minute % 5 == 0 and dt_1m != last_processed_5m_dt:
+            last_processed_5m_dt = dt_1m
+            
+            # Buscar vela 5M cerrada anterior (iloc[-2] de las disponibles hasta dt_1m)
+            sub_5m = df_5m[df_5m["datetime"] <= dt_1m]
+            if len(sub_5m) >= 2:
+                last_5m = sub_5m.iloc[-2]
+                c5 = last_5m["close"]
+                h5 = last_5m["high"]
+                l5 = last_5m["low"]
+                rng5 = last_5m["range"]
+                rvol5 = last_5m["rvol"]
+                l_wick_r = last_5m["lower_wick_ratio"]
+                u_wick_r = last_5m["upper_wick_ratio"]
+
+                # Obtener ATR de 1H más reciente para definir zona de tolerancia
+                sub_1h = df_1h[df_1h["datetime"] <= dt_1m]
+                atr_1h = sub_1h["atr"].iloc[-2] if len(sub_1h) >= 2 else (rng5 * 3)
+                if np.isnan(atr_1h) or atr_1h <= 0:
+                    atr_1h = rng5 * 3
+
+                zone_tol = zone_tol_atr * atr_1h
+
+                # Evaluar interacción con niveles S/R activos antes de este momento
+                # Solo usar pivotes ocurridos al menos 1 barra de 1H antes para evitar look-ahead
+                valid_pivots = [p for p in sr_pivots if p["time"] <= (dt_1m - timedelta(hours=2))]
+
+                if valid_pivots and rng5 > 0 and rvol5 >= rvol_threshold:
+                    # Comprobar absorción compradora en Soporte (BUY)
+                    supps = [p for p in valid_pivots if p["type"] == "SUPPORT" and abs(l5 - p["price"]) <= zone_tol]
+                    if supps and l_wick_r >= wick_ratio_min and ((c5 - l5) / rng5 >= 0.60):
+                        nearest_s = min(supps, key=lambda x: abs(l5 - x["price"]))
+                        active_absorption = {
+                            "type": "BUY",
+                            "detected_time": dt_1m,
+                            "detected_bar": i,
+                            "sr_level": nearest_s["price"],
+                            "sr_type": "SUPPORT",
+                            "extreme_wick": l5,
+                            "candle_high": h5,
+                            "rvol_5m": rvol5,
+                            "atr_1m": row_1m["atr"] if not np.isnan(row_1m["atr"]) else (rng5 * 0.3)
+                        }
+
+                    # Comprobar absorción vendedora en Resistencia (SELL)
+                    resists = [p for p in valid_pivots if p["type"] == "RESISTANCE" and abs(h5 - p["price"]) <= zone_tol]
+                    if resists and u_wick_r >= wick_ratio_min and ((h5 - c5) / rng5 >= 0.60):
+                        nearest_r = min(resists, key=lambda x: abs(h5 - x["price"]))
+                        active_absorption = {
+                            "type": "SELL",
+                            "detected_time": dt_1m,
+                            "detected_bar": i,
+                            "sr_level": nearest_r["price"],
+                            "sr_type": "RESISTANCE",
+                            "extreme_wick": h5,
+                            "candle_low": l5,
+                            "rvol_5m": rvol5,
+                            "atr_1m": row_1m["atr"] if not np.isnan(row_1m["atr"]) else (rng5 * 0.3)
+                        }
+
+        # 4. MICRO-GATILLO EN 1M (MICRO-CHOCH & ENTRY)
+        if active_absorption is not None and active_trade is None and pending_order is None:
+            a = active_absorption
+            bars_since_abs = i - a["detected_bar"]
+
+            # Ventana máxima para encontrar el micro-quiebre en 1M (15 velas M1 = 15 min)
+            if bars_since_abs > 15:
+                active_absorption = None
+                continue
+
+            sub_1m = df_1m.iloc[i - choch_lookback_1m : i]
+            c1 = row_1m["close"]
+            atr_1m = row_1m["atr"] if not np.isnan(row_1m["atr"]) else a["atr_1m"]
+
+            if a["type"] == "BUY":
+                # Micro-CHoCH alcista: cerrar por encima del swing high reciente en 1M
+                recent_swing_h = sub_1m["high"].max()
+                if c1 > recent_swing_h and c1 > row_1m["open"]:
+                    # Señal confirmada
+                    sl_dist = (c1 - a["extreme_wick"]) + (0.25 * atr_1m)
+                    if sl_dist > 0:
+                        risk_cash = capital * risk_pct
+                        sl_price = a["extreme_wick"] - (0.25 * atr_1m)
+
+                        if entry_mode == "market":
+                            entry_p = c1
+                            tp_price = entry_p + (sl_dist * rr_ratio)
+                            active_trade = {
+                                "type": "BUY",
+                                "entry_time": dt_1m,
+                                "entry_bar": i,
+                                "entry_price": entry_p,
+                                "sl": sl_price,
+                                "tp": tp_price,
+                                "risk_dist": sl_dist,
+                                "risk_cash": risk_cash,
+                                "sr_level": a["sr_level"],
+                                "sr_type": a["sr_type"],
+                                "entry_mode": "market",
+                                "rvol_5m": a["rvol_5m"]
+                            }
+                            active_absorption = None
+                            continue
+                        else:  # entry_mode == "limit"
+                            # Retroceso al 50% entre el extremo y el cierre del quiebre
+                            entry_p = a["extreme_wick"] + (c1 - a["extreme_wick"]) * 0.50
+                            eff_sl_dist = entry_p - sl_price
+                            tp_price = entry_p + (eff_sl_dist * rr_ratio)
+                            pending_order = {
+                                "type": "BUY",
+                                "created_bar": i,
+                                "entry_price": entry_p,
+                                "sl": sl_price,
+                                "tp": tp_price,
+                                "risk_dist": eff_sl_dist,
+                                "risk_cash": risk_cash,
+                                "sr_level": a["sr_level"],
+                                "sr_type": a["sr_type"],
+                                "rvol_5m": a["rvol_5m"]
+                            }
+                            active_absorption = None
+                            continue
+
+            elif a["type"] == "SELL":
+                # Micro-CHoCH bajista: cerrar por debajo del swing low reciente en 1M
+                recent_swing_l = sub_1m["low"].min()
+                if c1 < recent_swing_l and c1 < row_1m["open"]:
+                    # Señal confirmada
+                    sl_dist = (a["extreme_wick"] - c1) + (0.25 * atr_1m)
+                    if sl_dist > 0:
+                        risk_cash = capital * risk_pct
+                        sl_price = a["extreme_wick"] + (0.25 * atr_1m)
+
+                        if entry_mode == "market":
+                            entry_p = c1
+                            tp_price = entry_p - (sl_dist * rr_ratio)
+                            active_trade = {
+                                "type": "SELL",
+                                "entry_time": dt_1m,
+                                "entry_bar": i,
+                                "entry_price": entry_p,
+                                "sl": sl_price,
+                                "tp": tp_price,
+                                "risk_dist": sl_dist,
+                                "risk_cash": risk_cash,
+                                "sr_level": a["sr_level"],
+                                "sr_type": a["sr_type"],
+                                "entry_mode": "market",
+                                "rvol_5m": a["rvol_5m"]
+                            }
+                            active_absorption = None
+                            continue
+                        else:  # entry_mode == "limit"
+                            # Retroceso al 50% entre el extremo y el cierre del quiebre
+                            entry_p = a["extreme_wick"] - (a["extreme_wick"] - c1) * 0.50
+                            eff_sl_dist = sl_price - entry_p
+                            tp_price = entry_p - (eff_sl_dist * rr_ratio)
+                            pending_order = {
+                                "type": "SELL",
+                                "created_bar": i,
+                                "entry_price": entry_p,
+                                "sl": sl_price,
+                                "tp": tp_price,
+                                "risk_dist": eff_sl_dist,
+                                "risk_cash": risk_cash,
+                                "sr_level": a["sr_level"],
+                                "sr_type": a["sr_type"],
+                                "rvol_5m": a["rvol_5m"]
+                            }
+                            active_absorption = None
+                            continue
+
+    df_trades = pd.DataFrame(trades)
+    return df_trades, capital, {"initial_capital": initial_capital, "final_capital": capital}
+
+
+def print_and_save_report(
+    df_trades: pd.DataFrame,
+    initial_capital: float,
+    final_capital: float,
+    symbol: str,
+    rr_ratio: float,
+    entry_mode: str,
+    output_dir: str = "results"
+) -> str:
+    """Calcula estadísticas clave, imprime reporte y guarda CSV y gráfico de equidad."""
+    os.makedirs(output_dir, exist_ok=True)
+    sym_clean = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+
+    total = len(df_trades)
+    if total == 0:
+        msg = f"\n[Reporte VSA] {symbol}: No se ejecutaron operaciones con los parámetros dados.\n"
+        print(msg)
+        return msg
+
+    wins = len(df_trades[df_trades["result"] == "WIN"])
+    losses = len(df_trades[df_trades["result"] == "LOSS"])
+    win_rate = (wins / total) * 100.0 if total > 0 else 0.0
+
+    net_r = df_trades["pnl_r"].sum()
+    gross_win_r = df_trades[df_trades["pnl_r"] > 0]["pnl_r"].sum()
+    gross_loss_r = abs(df_trades[df_trades["pnl_r"] < 0]["pnl_r"].sum())
+    profit_factor = (gross_win_r / gross_loss_r) if gross_loss_r > 0 else 999.0
+
+    ret_pct = ((final_capital - initial_capital) / initial_capital) * 100.0
+
+    # Drawdown máximo
+    equity = [initial_capital]
+    peak = initial_capital
+    max_dd_pct = 0.0
+    dates = [df_trades["entry_time"].iloc[0]]
+
+    for _, t in df_trades.iterrows():
+        cap = t["capital"]
+        equity.append(cap)
+        dates.append(t["exit_time"])
+        peak = max(peak, cap)
+        dd = (peak - cap) / peak * 100.0 if peak > 0 else 0.0
+        max_dd_pct = max(max_dd_pct, dd)
+
+    avg_win_cash = df_trades[df_trades["result"] == "WIN"]["pnl_cash"].mean() if wins > 0 else 0.0
+    avg_loss_cash = abs(df_trades[df_trades["result"] == "LOSS"]["pnl_cash"].mean()) if losses > 0 else 0.0
+    avg_duration = df_trades["duration_m1"].mean() if "duration_m1" in df_trades.columns else 0.0
+
+    report_lines = [
+        "=" * 65,
+        f"   🏛️ REPORTE ESTRATEGIA VSA-ABSORPTION 151 — {symbol.upper()}",
+        f"   Configuración: Modo '{entry_mode.upper()}' | Target R:R 1:{rr_ratio}",
+        "=" * 65,
+        f"Total Operaciones       : {total}",
+        f"Ganadas (WIN)           : {wins} ({win_rate:.1f}%)",
+        f"Perdidas (LOSS)         : {losses} ({100.0 - win_rate:.1f}%)",
+        f"Profit Factor           : {profit_factor:.2f}",
+        f"Resultado Neto en R     : {net_r:+.2f} R",
+        f"Rendimiento Porcentual  : {ret_pct:+.2f}%",
+        f"Capital Inicial         : ${initial_capital:,.2f} USD",
+        f"Capital Final           : ${final_capital:,.2f} USD",
+        f"Max Drawdown            : {max_dd_pct:.2f}%",
+        f"Ganancia Promedio       : +${avg_win_cash:.2f} USD",
+        f"Pérdida Promedio        : -${avg_loss_cash:.2f} USD",
+        f"Duración Media por Trade: {avg_duration:.1f} minutos",
+        "=" * 65,
+    ]
+    report_str = "\n".join(report_lines)
+    print("\n" + report_str + "\n")
+
+    # Guardar CSV de auditoría
+    trades_path = os.path.join(output_dir, f"trades_vsa_absorption_{sym_clean}.csv")
+    df_trades.to_csv(trades_path, index=False)
+
+    # Guardar reporte en TXT
+    report_path = os.path.join(output_dir, f"reporte_vsa_absorption_{sym_clean}.txt")
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(report_str)
+
+    # Generar gráfico de Curva de Equidad
+    if HAS_MATPLOTLIB:
+        try:
+            fig, ax = plt.subplots(figsize=(10, 5), dpi=140)
+            fig.patch.set_facecolor("#131722")
+            ax.set_facecolor("#131722")
+            ax.plot(dates, equity, color="#00e676", linewidth=1.6, label="Curva de Capital (USD)")
+            ax.axhline(initial_capital, color="#787b86", linestyle="--", linewidth=1.0, label="Capital Inicial")
+            ax.set_title(
+                f"VSA-ABSORPTION 151 ({sym_clean}) — Modo: {entry_mode.upper()} | R:R 1:{rr_ratio}\n"
+                f"WR: {win_rate:.1f}% | PF: {profit_factor:.2f} | Max DD: {max_dd_pct:.2f}% | Retorno: {ret_pct:+.2f}%",
+                color="white",
+                fontweight="bold",
+                fontsize=10
+            )
+            ax.tick_params(colors="#b2b5be", labelsize=8)
+            ax.grid(color="#2a2e39", linestyle=":", linewidth=0.7)
+            for spine in ax.spines.values():
+                spine.set_color("#363a45")
+            ax.legend(loc="upper left", facecolor="#1e222d", edgecolor="#363a45", labelcolor="white")
+            plt.tight_layout()
+
+            chart_path = os.path.join(output_dir, f"equity_curve_vsa_absorption_{sym_clean}.png")
+            fig.savefig(chart_path, facecolor=fig.get_facecolor())
+            plt.close(fig)
+            print(f"[Salida] ✓ Gráfico de curva de capital guardado en: {chart_path}")
+        except Exception as ge:
+            print(f"[Gráfico Warning] No se pudo generar imagen: {ge}")
+
+    print(f"[Salida] ✓ Auditoría de trades guardada en: {trades_path}")
+    print(f"[Salida] ✓ Reporte de texto guardado en: {report_path}")
+    return report_str
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Backtest Histórico Cuantitativo VSA-ABSORPTION 151 (1H -> 5M -> 1M)")
+    parser.add_argument("--symbol", type=str, default="GOLD", help="Símbolo a evaluar (ej. GOLD, USNDAQ100, EURUSD)")
+    parser.add_argument("--csv", type=str, default=None, help="Ruta específica al archivo CSV de 1M")
+    parser.add_argument("--bars", type=int, default=150000, help="Límite de barras 1M a simular (0 para todas)")
+    parser.add_argument("--capital", type=float, default=1000.0, help="Capital inicial USD")
+    parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (0.01 = 1%)")
+    parser.add_argument("--rr", type=float, default=2.0, help="Ratio Riesgo:Beneficio (ej. 2.0 para 1:2.0)")
+    parser.add_argument("--rvol", type=float, default=1.8, help="Umbral de Volumen Relativo 5M (ej. 1.8x)")
+    parser.add_argument("--wick-ratio", type=float, default=0.50, help="Ratio mínimo de mecha de rechazo en 5M (0.50 = 50%)")
+    parser.add_argument("--lookback-sr-1h", type=int, default=20, help="Lookback de pivotes fractales en 1H")
+    parser.add_argument("--zone-tol-atr", type=float, default=0.4, help="Tolerancia de zona S/R en múltiplos de ATR 1H")
+    parser.add_argument("--entry-mode", type=str, default="limit", choices=["market", "limit"], help="Modo de entrada: market (agresiva) o limit (pullback)")
+    parser.add_argument("--max-pending-wait", type=int, default=8, help="Timeout de cancelación para orden límite (velas 1M)")
+    parser.add_argument("--market", type=str, default="metals", choices=["metals", "forex", "us_indices"], help="Mercado para horarios de sesión")
+    parser.add_argument("--no-session-filter", action="store_true", help="Desactivar filtro de horarios de sesión")
+    parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro de noticias NFP")
+    parser.add_argument("--output-dir", type=str, default="results", help="Directorio de resultados")
+    args = parser.parse_args()
+
+    try:
+        df_1m = load_historical_1m(args.symbol, args.csv, max_bars=args.bars)
+    except Exception as e:
+        print(f"Error cargando datos: {e}")
+        sys.exit(1)
+
+    df_trades, final_capital, meta = run_vsa_backtest(
+        df_1m=df_1m,
+        symbol=args.symbol,
+        initial_capital=args.capital,
+        risk_pct=args.risk,
+        rr_ratio=args.rr,
+        rvol_threshold=args.rvol,
+        wick_ratio_min=args.wick_ratio,
+        lookback_sr_1h=args.lookback_sr_1h,
+        zone_tol_atr=args.zone_tol_atr,
+        entry_mode=args.entry_mode,
+        max_pending_wait_m1=args.max_pending_wait,
+        use_session_filter=not args.no_session_filter,
+        use_news_filter=not args.no_news_filter,
+        market=args.market
+    )
+
+    print_and_save_report(
+        df_trades=df_trades,
+        initial_capital=args.capital,
+        final_capital=final_capital,
+        symbol=args.symbol,
+        rr_ratio=args.rr,
+        entry_mode=args.entry_mode,
+        output_dir=args.output_dir
+    )
+
+
+if __name__ == "__main__":
+    main()

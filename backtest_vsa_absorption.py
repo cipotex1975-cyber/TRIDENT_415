@@ -76,16 +76,39 @@ def load_historical_1m(symbol: str, csv_path: Optional[str] = None, max_bars: in
     cand_files = []
     if csv_path:
         cand_files.append(csv_path)
+
+    # Variaciones de nombres estándar
     cand_files.extend([
         os.path.join("data", f"{clean_sym}_1min_3y.csv"),
         os.path.join("data", f"{clean_sym}_1min.csv"),
         os.path.join("data", f"{clean_sym}_M1.csv"),
         os.path.join("data", f"{clean_sym}_1m.csv"),
+        os.path.join("data", f"{clean_sym}.csv"),
     ])
-    if clean_sym in ("GOLD", "XAUUSD"):
-        cand_files.extend([os.path.join("data", "GOLD_1min_3y.csv"), os.path.join("data", "XAUUSD_1min.csv")])
-    elif clean_sym in ("USNDAQ100", "USA100", "NAS100"):
-        cand_files.extend([os.path.join("data", "USNDAQ100_1min_3y.csv"), os.path.join("data", "USA100_1min.csv")])
+
+    # Alias comunes según activo
+    aliases = [clean_sym]
+    if clean_sym in ("GOLD", "XAUUSD", "XAU"):
+        aliases = ["GOLD", "XAUUSD", "XAU_USD", "XAU"]
+    elif clean_sym in ("USNDAQ100", "USA100", "NAS100", "USTEC", "NASDAQ"):
+        aliases = ["USNDAQ100", "USA100", "NAS100", "USTEC", "NASDAQ", "US_NDAQ100", "NAS_100"]
+    elif clean_sym in ("EURUSD", "EUR_USD"):
+        aliases = ["EURUSD", "EUR_USD"]
+    elif clean_sym in ("AUDUSD", "AUD_USD"):
+        aliases = ["AUDUSD", "AUD_USD"]
+    elif clean_sym in ("USDCAD", "USD_CAD"):
+        aliases = ["USDCAD", "USD_CAD"]
+    elif clean_sym in ("DEU40", "GER40", "DE40", "DAX40"):
+        aliases = ["DEU40", "GER40", "DE40", "DAX40"]
+
+    for a in aliases:
+        cand_files.extend([
+            os.path.join("data", f"{a}_1min_3y.csv"),
+            os.path.join("data", f"{a}_1min.csv"),
+            os.path.join("data", f"{a}_M1.csv"),
+            os.path.join("data", f"{a}_1m.csv"),
+            os.path.join("data", f"{a}.csv"),
+        ])
 
     target_path = None
     for p in cand_files:
@@ -93,8 +116,25 @@ def load_historical_1m(symbol: str, csv_path: Optional[str] = None, max_bars: in
             target_path = p
             break
 
+    # Si no se encontró por nombre exacto, buscar coincidencias parciales en data/
+    if not target_path and os.path.exists("data"):
+        data_files = [f for f in os.listdir("data") if f.lower().endswith(".csv")]
+        for f in data_files:
+            fl = f.lower()
+            for a in aliases:
+                if a.lower() in fl and ("1m" in fl or "1min" in fl or len(data_files) <= 5):
+                    target_path = os.path.join("data", f)
+                    break
+            if target_path:
+                break
+
     if not target_path:
-        raise FileNotFoundError(f"No se encontró archivo de datos 1M para '{symbol}'. Buscado en: {cand_files}")
+        available_data = os.listdir("data") if os.path.exists("data") else ["(directorio 'data' no existe)"]
+        raise FileNotFoundError(
+            f"No se encontró archivo de datos 1M para '{symbol}'.\n"
+            f"Archivos disponibles en data/: {available_data}\n"
+            f"Consejo: Puedes especificar la ruta exacta con el parámetro --csv ruta/al/archivo.csv"
+        )
 
     print(f"[Datos] Cargando 1M desde: {target_path} ...")
     df = pd.read_csv(target_path)

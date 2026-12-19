@@ -217,11 +217,76 @@ def detect_fractal_sr_levels(df_1h: pd.DataFrame, lookback: int = 20) -> List[Di
     return pivots
 
 
-def prepare_vsa_dataset(df_1m: pd.DataFrame, lookback_sr_1h: int = 20) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def calculate_trading_metrics(
+    df_trades: pd.DataFrame,
+    initial_capital: float,
+    final_capital: float
+) -> Dict[str, Any]:
+    """Calcula métricas clave de desempeño cuantitativo."""
+    total = len(df_trades)
+    if total == 0:
+        return {
+            "total_trades": 0,
+            "wins": 0,
+            "losses": 0,
+            "win_rate": 0.0,
+            "profit_factor": 0.0,
+            "net_r": 0.0,
+            "return_pct": 0.0,
+            "max_drawdown_pct": 0.0,
+            "avg_win_cash": 0.0,
+            "avg_loss_cash": 0.0,
+            "avg_duration": 0.0,
+        }
+
+    wins = len(df_trades[df_trades["result"] == "WIN"])
+    losses = len(df_trades[df_trades["result"] == "LOSS"])
+    win_rate = (wins / total) * 100.0 if total > 0 else 0.0
+
+    net_r = float(df_trades["pnl_r"].sum())
+    gross_win_r = float(df_trades[df_trades["pnl_r"] > 0]["pnl_r"].sum())
+    gross_loss_r = abs(float(df_trades[df_trades["pnl_r"] < 0]["pnl_r"].sum()))
+    profit_factor = (gross_win_r / gross_loss_r) if gross_loss_r > 0 else (999.0 if wins > 0 else 0.0)
+
+    ret_pct = ((final_capital - initial_capital) / initial_capital) * 100.0
+
+    # Drawdown máximo
+    equity = [initial_capital]
+    peak = initial_capital
+    max_dd_pct = 0.0
+
+    for _, t in df_trades.iterrows():
+        cap = t["capital"]
+        equity.append(cap)
+        peak = max(peak, cap)
+        dd = (peak - cap) / peak * 100.0 if peak > 0 else 0.0
+        max_dd_pct = max(max_dd_pct, dd)
+
+    avg_win_cash = float(df_trades[df_trades["result"] == "WIN"]["pnl_cash"].mean()) if wins > 0 else 0.0
+    avg_loss_cash = abs(float(df_trades[df_trades["result"] == "LOSS"]["pnl_cash"].mean())) if losses > 0 else 0.0
+    avg_duration = float(df_trades["duration_m1"].mean()) if "duration_m1" in df_trades.columns else 0.0
+
+    return {
+        "total_trades": total,
+        "wins": wins,
+        "losses": losses,
+        "win_rate": round(win_rate, 2),
+        "profit_factor": round(profit_factor, 2),
+        "net_r": round(net_r, 2),
+        "return_pct": round(ret_pct, 2),
+        "max_drawdown_pct": round(max_dd_pct, 2),
+        "avg_win_cash": round(avg_win_cash, 2),
+        "avg_loss_cash": round(avg_loss_cash, 2),
+        "avg_duration": round(avg_duration, 1),
+    }
+
+
+def prepare_vsa_dataset(df_1m: pd.DataFrame, lookback_sr_1h: int = 20, verbose: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     Prepara y alinea temporalmente los datasets 1H, 5M y 1M con sus indicadores calculados.
     """
-    print("[Preproceso] Generando temporalidades 5M y 1H a partir de 1M...")
+    if verbose:
+        print("[Preproceso] Generando temporalidades 5M y 1H a partir de 1M...")
     df_5m = resample_to_tf(df_1m, "5min")
     df_1h = resample_to_tf(df_1m, "1h")
 
@@ -247,6 +312,8 @@ def prepare_vsa_dataset(df_1m: pd.DataFrame, lookback_sr_1h: int = 20) -> Tuple[
 
 def run_vsa_backtest(
     df_1m: pd.DataFrame,
+    df_5m: Optional[pd.DataFrame] = None,
+    df_1h: Optional[pd.DataFrame] = None,
     symbol: str = "GOLD",
     initial_capital: float = 1000.0,
     risk_pct: float = 0.01,
@@ -263,16 +330,14 @@ def run_vsa_backtest(
     use_news_filter: bool = True,
     use_macro_trend: bool = True,
     market: str = "metals",
-    data_tz: str = "utc"
+    data_tz: str = "utc",
+    verbose: bool = True
 ) -> Tuple[pd.DataFrame, float, Dict[str, Any]]:
     """
     Motor principal de simulación barra a barra con lógica de absorción VSA 1H/5M/1M.
     """
-    df_1h, df_5m, df_1m = prepare_vsa_dataset(df_1m, lookback_sr_1h)
-
-    # Indexación rápida por datetime para sincronía Multi-TF
-    df_1h_indexed = df_1h.set_index("datetime")
-    df_5m_indexed = df_5m.set_index("datetime")
+    if df_5m is None or df_1h is None:
+        df_1h, df_5m, df_1m = prepare_vsa_dataset(df_1m, lookback_sr_1h, verbose=verbose)
 
     trades = []
     capital = initial_capital
@@ -292,12 +357,17 @@ def run_vsa_backtest(
 
     # Pre-calcular pivotes de 1H
     sr_pivots = detect_fractal_sr_levels(df_1h, lookback=lookback_sr_1h)
-    print(f"[Estructura] ✓ Detectados {len(sr_pivots)} niveles S/R fractales en 1H.")
+    if verbose:
+        print(f"[Estructura] ✓ Detectados {len(sr_pivots)} niveles S/R fractales en 1H.")
 
     n_bars_1m = len(df_1m)
-    print(f"[Simulación] Iniciando backtest ({n_bars_1m:,} barras 1M) en modo '{entry_mode.upper()}' | R:R 1:{rr_ratio} ...")
+    if verbose:
+        print(f"[Simulación] Iniciando backtest ({n_bars_1m:,} barras 1M) en modo '{entry_mode.upper()}' | R:R 1:{rr_ratio} ...")
 
-    # Mapeo de velas 5M para no procesar en bucle la misma vela
+    # Mapeo de timestamps numpy para búsqueda binaria O(log N) instantánea
+    dts_5m = df_5m["datetime"].values
+    dts_1h = df_1h["datetime"].values
+
     last_processed_5m_dt = None
 
     for i in range(120, n_bars_1m):
@@ -446,11 +516,12 @@ def run_vsa_backtest(
         # Se verifica cada vez que cierra una vela de 5M (en minutos múltiplos de 5: :00, :05, :10...)
         if dt_1m.minute % 5 == 0 and dt_1m != last_processed_5m_dt:
             last_processed_5m_dt = dt_1m
+            dt_np = np.datetime64(dt_1m)
             
-            # Buscar vela 5M cerrada anterior (iloc[-2] de las disponibles hasta dt_1m)
-            sub_5m = df_5m[df_5m["datetime"] <= dt_1m]
-            if len(sub_5m) >= 2:
-                last_5m = sub_5m.iloc[-2]
+            # Buscar vela 5M cerrada anterior mediante búsqueda binaria instantánea O(log N)
+            idx_5m = np.searchsorted(dts_5m, dt_np, side="right") - 1
+            if idx_5m >= 1:
+                last_5m = df_5m.iloc[idx_5m - 1]
                 c5 = last_5m["close"]
                 h5 = last_5m["high"]
                 l5 = last_5m["low"]
@@ -460,9 +531,9 @@ def run_vsa_backtest(
                 u_wick_r = last_5m["upper_wick_ratio"]
 
                 # Obtener ATR y EMA 50 de 1H más reciente para definir zona de tolerancia y tendencia
-                sub_1h = df_1h[df_1h["datetime"] <= dt_1m]
-                atr_1h = sub_1h["atr"].iloc[-2] if len(sub_1h) >= 2 else (rng5 * 3)
-                ema50_1h = sub_1h["ema50"].iloc[-2] if len(sub_1h) >= 2 else None
+                idx_1h = np.searchsorted(dts_1h, dt_np, side="right") - 1
+                atr_1h = df_1h["atr"].iloc[idx_1h - 1] if idx_1h >= 1 else (rng5 * 3)
+                ema50_1h = df_1h["ema50"].iloc[idx_1h - 1] if idx_1h >= 1 else None
                 if np.isnan(atr_1h) or atr_1h <= 0:
                     atr_1h = rng5 * 3
 
@@ -634,7 +705,7 @@ def run_vsa_backtest(
                             active_absorption = None
                             continue
 
-    if len(trades) == 0:
+    if len(trades) == 0 and verbose:
         print("\n" + "=" * 60)
         print(f"  ℹ️ DIAGNÓSTICO DE FILTROS: {symbol}")
         print("=" * 60)
@@ -658,7 +729,13 @@ def run_vsa_backtest(
         print("=" * 60 + "\n")
 
     df_trades = pd.DataFrame(trades)
-    return df_trades, capital, {"initial_capital": initial_capital, "final_capital": capital}
+    metrics = calculate_trading_metrics(df_trades, initial_capital, capital)
+    metrics.update({
+        "initial_capital": initial_capital,
+        "final_capital": capital,
+        "stats_diag": stats_diag
+    })
+    return df_trades, capital, metrics
 
 
 def print_and_save_report(

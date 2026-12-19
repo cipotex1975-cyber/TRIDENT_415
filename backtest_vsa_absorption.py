@@ -36,32 +36,37 @@ except ImportError:
         return d.weekday() == 4 and 1 <= d.day <= 7
 
 
-# Horarios de sesión en hora de El Salvador (GMT-6)
-SESSIONS_FOREX_GMT6 = [
-    (dtime(1, 30), dtime(4, 30)),   # Londres
-    (dtime(6, 30), dtime(11, 30)),  # Nueva York
-]
-SESSIONS_US_INDICES_GMT6 = [
-    (dtime(7, 30), dtime(13, 30)),  # Wall Street Cash (09:30 - 15:30 ET)
-]
-SESSIONS_METALS_GMT6 = [
-    (dtime(1, 30), dtime(4, 30)),   # Londres
-    (dtime(6, 30), dtime(12, 30)),  # Nueva York
-]
+# Horarios de sesión según zona horaria del dataset
+# 1. Dataset en UTC (Dukascopy por defecto):
+SESSIONS_UTC = {
+    "us_indices": [(dtime(13, 30), dtime(20, 30))],  # Wall Street Cash (09:30 - 16:30 ET / 07:30 - 14:30 GMT-6)
+    "metals":     [(dtime(7, 0), dtime(11, 0)), (dtime(12, 30), dtime(19, 30))],  # Londres + NY
+    "forex":      [(dtime(7, 0), dtime(11, 0)), (dtime(12, 30), dtime(19, 0))],   # Londres + NY
+}
+
+# 2. Dataset en GMT-6 (hora El Salvador / Central Time):
+SESSIONS_GMT6 = {
+    "us_indices": [(dtime(7, 30), dtime(14, 30))],  # Wall Street Cash
+    "metals":     [(dtime(1, 0), dtime(5, 0)), (dtime(6, 30), dtime(13, 30))],
+    "forex":      [(dtime(1, 0), dtime(5, 0)), (dtime(6, 30), dtime(13, 0))],
+}
 
 
-def in_vsa_session(dt: dt_cls, market: str = "metals") -> bool:
+def in_vsa_session(dt: dt_cls, market: str = "metals", data_tz: str = "utc") -> bool:
     """Verifica si la vela se encuentra dentro de las ventanas de alta liquidez."""
     if dt.weekday() >= 5:
         return False
     t = dt.time()
     m = market.lower()
     if m in ("us_indices", "indices", "nasdaq"):
-        sessions = SESSIONS_US_INDICES_GMT6
+        m_key = "us_indices"
     elif m in ("metals", "gold"):
-        sessions = SESSIONS_METALS_GMT6
+        m_key = "metals"
     else:
-        sessions = SESSIONS_FOREX_GMT6
+        m_key = "forex"
+
+    tz_map = SESSIONS_UTC if data_tz.lower() == "utc" else SESSIONS_GMT6
+    sessions = tz_map.get(m_key, SESSIONS_UTC["forex"])
 
     for s_start, s_end in sessions:
         if s_start <= t <= s_end:
@@ -243,17 +248,18 @@ def run_vsa_backtest(
     initial_capital: float = 1000.0,
     risk_pct: float = 0.01,
     rr_ratio: float = 2.0,
-    rvol_threshold: float = 1.8,
-    wick_ratio_min: float = 0.50,
-    lookback_sr_1h: int = 20,
-    zone_tol_atr: float = 0.4,
+    rvol_threshold: float = 1.5,
+    wick_ratio_min: float = 0.40,
+    lookback_sr_1h: int = 8,
+    zone_tol_atr: float = 0.6,
     entry_mode: str = "limit",  # "market" o "limit"
     max_pending_wait_m1: int = 8,
     choch_lookback_1m: int = 15,
     cooldown_bars_1m: int = 20,
     use_session_filter: bool = True,
     use_news_filter: bool = True,
-    market: str = "metals"
+    market: str = "metals",
+    data_tz: str = "utc"
 ) -> Tuple[pd.DataFrame, float, Dict[str, Any]]:
     """
     Motor principal de simulación barra a barra con lógica de absorción VSA 1H/5M/1M.
@@ -270,6 +276,15 @@ def run_vsa_backtest(
     pending_order = None
     active_absorption = None
     last_trade_bar = -999
+
+    stats_diag = {
+        "session_pass": 0,
+        "absorption_5m": 0,
+        "choch_1m": 0,
+        "orders_placed": 0,
+        "orders_filled": 0,
+        "orders_expired": 0,
+    }
 
     # Pre-calcular pivotes de 1H
     sr_pivots = detect_fractal_sr_levels(df_1h, lookback=lookback_sr_1h)
@@ -362,10 +377,12 @@ def run_vsa_backtest(
             if (i - p["created_bar"]) >= max_pending_wait_m1:
                 # Cancelación por timeout de vigencia
                 pending_order = None
+                stats_diag["orders_expired"] += 1
             else:
                 # Comprobar invalidación previa al relleno
                 if (p["type"] == "BUY" and row_1m["low"] <= p["sl"]) or (p["type"] == "SELL" and row_1m["high"] >= p["sl"]):
                     pending_order = None
+                    stats_diag["orders_expired"] += 1
                 else:
                     # Comprobar activación (fill)
                     if p["type"] == "BUY" and row_1m["low"] <= p["entry_price"]:
@@ -384,6 +401,7 @@ def run_vsa_backtest(
                             "rvol_5m": p["rvol_5m"]
                         }
                         pending_order = None
+                        stats_diag["orders_filled"] += 1
                         continue
                     elif p["type"] == "SELL" and row_1m["high"] >= p["entry_price"]:
                         active_trade = {
@@ -401,6 +419,7 @@ def run_vsa_backtest(
                             "rvol_5m": p["rvol_5m"]
                         }
                         pending_order = None
+                        stats_diag["orders_filled"] += 1
                         continue
 
         # Cooldown tras cerrar operación
@@ -408,9 +427,11 @@ def run_vsa_backtest(
             continue
 
         # Filtro de sesión
-        if use_session_filter and not in_vsa_session(dt_1m, market):
+        if use_session_filter and not in_vsa_session(dt_1m, market, data_tz):
             active_absorption = None
             continue
+
+        stats_diag["session_pass"] += 1
 
         # Filtro de noticias estructural (primer viernes NFP)
         if use_news_filter and is_first_friday(dt_1m) and (dtime(6, 0) <= dt_1m.time() <= dtime(8, 30)):
@@ -462,6 +483,7 @@ def run_vsa_backtest(
                             "rvol_5m": rvol5,
                             "atr_1m": row_1m["atr"] if not np.isnan(row_1m["atr"]) else (rng5 * 0.3)
                         }
+                        stats_diag["absorption_5m"] += 1
 
                     # Comprobar absorción vendedora en Resistencia (SELL)
                     resists = [p for p in valid_pivots if p["type"] == "RESISTANCE" and abs(h5 - p["price"]) <= zone_tol]
@@ -478,6 +500,7 @@ def run_vsa_backtest(
                             "rvol_5m": rvol5,
                             "atr_1m": row_1m["atr"] if not np.isnan(row_1m["atr"]) else (rng5 * 0.3)
                         }
+                        stats_diag["absorption_5m"] += 1
 
         # 4. MICRO-GATILLO EN 1M (MICRO-CHOCH & ENTRY)
         if active_absorption is not None and active_trade is None and pending_order is None:
@@ -498,6 +521,7 @@ def run_vsa_backtest(
                 recent_swing_h = sub_1m["high"].max()
                 if c1 > recent_swing_h and c1 > row_1m["open"]:
                     # Señal confirmada
+                    stats_diag["choch_1m"] += 1
                     sl_dist = (c1 - a["extreme_wick"]) + (0.25 * atr_1m)
                     if sl_dist > 0:
                         risk_cash = capital * risk_pct
@@ -520,6 +544,8 @@ def run_vsa_backtest(
                                 "entry_mode": "market",
                                 "rvol_5m": a["rvol_5m"]
                             }
+                            stats_diag["orders_placed"] += 1
+                            stats_diag["orders_filled"] += 1
                             active_absorption = None
                             continue
                         else:  # entry_mode == "limit"
@@ -539,6 +565,7 @@ def run_vsa_backtest(
                                 "sr_type": a["sr_type"],
                                 "rvol_5m": a["rvol_5m"]
                             }
+                            stats_diag["orders_placed"] += 1
                             active_absorption = None
                             continue
 
@@ -547,6 +574,7 @@ def run_vsa_backtest(
                 recent_swing_l = sub_1m["low"].min()
                 if c1 < recent_swing_l and c1 < row_1m["open"]:
                     # Señal confirmada
+                    stats_diag["choch_1m"] += 1
                     sl_dist = (a["extreme_wick"] - c1) + (0.25 * atr_1m)
                     if sl_dist > 0:
                         risk_cash = capital * risk_pct
@@ -569,6 +597,8 @@ def run_vsa_backtest(
                                 "entry_mode": "market",
                                 "rvol_5m": a["rvol_5m"]
                             }
+                            stats_diag["orders_placed"] += 1
+                            stats_diag["orders_filled"] += 1
                             active_absorption = None
                             continue
                         else:  # entry_mode == "limit"
@@ -588,8 +618,32 @@ def run_vsa_backtest(
                                 "sr_type": a["sr_type"],
                                 "rvol_5m": a["rvol_5m"]
                             }
+                            stats_diag["orders_placed"] += 1
                             active_absorption = None
                             continue
+
+    if len(trades) == 0:
+        print("\n" + "=" * 60)
+        print(f"  ℹ️ DIAGNÓSTICO DE FILTROS: {symbol}")
+        print("=" * 60)
+        print(f"  Barras 1M en Sesión       : {stats_diag['session_pass']:,} / {n_bars_1m:,}")
+        print(f"  Niveles S/R 1H Activos    : {len(sr_pivots)}")
+        print(f"  Absorciones 5M Detectadas : {stats_diag['absorption_5m']}")
+        print(f"  Micro-CHoCH 1M Detectados : {stats_diag['choch_1m']}")
+        print(f"  Órdenes Colocadas         : {stats_diag['orders_placed']}")
+        print(f"  Órdenes Activadas (Fill)  : {stats_diag['orders_filled']}")
+        print(f"  Órdenes Expiradas/Cancel  : {stats_diag['orders_expired']}")
+        print("=" * 60)
+        if stats_diag["session_pass"] == 0:
+            print("  [Causa] El filtro de sesión descartó todas las velas.")
+            print("          Tus datos históricos están en UTC; usa --data-tz utc o añade --no-session-filter.")
+        elif stats_diag["absorption_5m"] == 0:
+            print("  [Causa] Cero absorciones 5M. Prueba reduciendo --rvol (ej. 1.4 o 1.5) o aumentando --zone-tol-atr (ej. 0.6).")
+        elif stats_diag["choch_1m"] == 0:
+            print("  [Causa] No se confirmó Micro-CHoCH en 1M dentro de la ventana de 15 min.")
+        elif stats_diag["orders_filled"] == 0:
+            print("  [Causa] Órdenes límite expiradas sin pullback. Prueba con --entry-mode market o aumenta --max-pending-wait.")
+        print("=" * 60 + "\n")
 
     df_trades = pd.DataFrame(trades)
     return df_trades, capital, {"initial_capital": initial_capital, "final_capital": capital}
@@ -716,13 +770,14 @@ def main():
     parser.add_argument("--capital", type=float, default=1000.0, help="Capital inicial USD")
     parser.add_argument("--risk", type=float, default=0.01, help="Riesgo porcentual por trade (0.01 = 1%%)")
     parser.add_argument("--rr", type=float, default=2.0, help="Ratio Riesgo:Beneficio (ej. 2.0 para 1:2.0)")
-    parser.add_argument("--rvol", type=float, default=1.8, help="Umbral de Volumen Relativo 5M (ej. 1.8x)")
-    parser.add_argument("--wick-ratio", type=float, default=0.50, help="Ratio mínimo de mecha de rechazo en 5M (0.50 = 50%%)")
-    parser.add_argument("--lookback-sr-1h", type=int, default=20, help="Lookback de pivotes fractales en 1H")
-    parser.add_argument("--zone-tol-atr", type=float, default=0.4, help="Tolerancia de zona S/R en múltiplos de ATR 1H")
+    parser.add_argument("--rvol", type=float, default=1.5, help="Umbral de Volumen Relativo 5M (ej. 1.5x)")
+    parser.add_argument("--wick-ratio", type=float, default=0.40, help="Ratio mínimo de mecha de rechazo en 5M (0.40 = 40%%)")
+    parser.add_argument("--lookback-sr-1h", type=int, default=8, help="Lookback de pivotes fractales en 1H (defecto 8)")
+    parser.add_argument("--zone-tol-atr", type=float, default=0.6, help="Tolerancia de zona S/R en múltiplos de ATR 1H (defecto 0.6)")
     parser.add_argument("--entry-mode", type=str, default="limit", choices=["market", "limit"], help="Modo de entrada: market (agresiva) o limit (pullback)")
     parser.add_argument("--max-pending-wait", type=int, default=8, help="Timeout de cancelación para orden límite (velas 1M)")
     parser.add_argument("--market", type=str, default="metals", choices=["metals", "forex", "us_indices"], help="Mercado para horarios de sesión")
+    parser.add_argument("--data-tz", type=str, default="utc", choices=["utc", "gmt-6"], help="Zona horaria del dataset CSV (utc o gmt-6)")
     parser.add_argument("--no-session-filter", action="store_true", help="Desactivar filtro de horarios de sesión")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro de noticias NFP")
     parser.add_argument("--output-dir", type=str, default="results", help="Directorio de resultados")
@@ -748,7 +803,8 @@ def main():
         max_pending_wait_m1=args.max_pending_wait,
         use_session_filter=not args.no_session_filter,
         use_news_filter=not args.no_news_filter,
-        market=args.market
+        market=args.market,
+        data_tz=args.data_tz
     )
 
     print_and_save_report(

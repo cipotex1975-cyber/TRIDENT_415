@@ -120,6 +120,7 @@ def _eval_combination(params: Tuple) -> Dict[str, Any]:
 def optimize_symbol(
     symbol: str = "GOLD",
     bars: int = 120000,
+    csv_path: Optional[str] = None,
     market: str = "metals",
     data_tz: str = "utc",
     quick: bool = False,
@@ -136,7 +137,7 @@ def optimize_symbol(
     print("=" * 70)
 
     # 1. Cargar datos M1
-    df_1m = load_historical_1m(symbol=symbol, bars=bars)
+    df_1m = load_historical_1m(symbol=symbol, csv_path=csv_path, max_bars=bars)
     if df_1m is None or len(df_1m) == 0:
         print(f"[Error] No se pudieron cargar datos para {symbol}.")
         return {}
@@ -298,6 +299,7 @@ def optimize_symbol(
 def main():
     parser = argparse.ArgumentParser(description="🏛️ Optimizador Cuantitativo Multi-Proceso: VSA-ABSORPTION 151")
     parser.add_argument("--symbol", type=str, default="GOLD", help="Símbolo a optimizar (ej. GOLD, USNDAQ100, EURUSD)")
+    parser.add_argument("--csv", type=str, default=None, help="Ruta opcional directa al archivo CSV")
     parser.add_argument("--bars", type=int, default=120000, help="Número de barras de 1M (default: 120,000)")
     parser.add_argument("--market", type=str, default="metals", choices=["metals", "us_indices", "eu_indices", "forex", "crypto"], help="Tipo de mercado")
     parser.add_argument("--data-tz", type=str, default="utc", choices=["utc", "gmt-6"], help="Zona horaria del dataset CSV (default: utc)")
@@ -312,6 +314,7 @@ def main():
     optimize_symbol(
         symbol=args.symbol,
         bars=args.bars,
+        csv_path=args.csv,
         market=args.market,
         data_tz=args.data_tz,
         quick=args.quick,

@@ -32,7 +32,7 @@ Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
 6. **`bot_scalp_mt5.py`:** Bot de ejecución algorítmica ultra-rápida conectado a MetaTrader 5 (MT5). Ejecuta la estrategia institucional **SCALP-SURFER SMC** con sincronía 1H / 15M / 1M. Magic Number: `415001`.
 7. **`monitor_mtf.py`:** Monitor continuo en vivo para Render (Web Service gratuito con keep-alive). Monitorea los 5 activos, calcula automáticamente el tamaño de posición (lotes/microlotes) y envía gráficos a Telegram.
 8. **`backtest_scalp.py`:** Motor de simulación y backtesting multi-temporal (1H, 15M, 1M) para SCALP-SURFER SMC con generación automática de curvas de capital y test comparativo A/B (`--no-1h-filter`).
-9. **`download_dukascopy.py`:** Descargador gratuito de datos históricos de Dukascopy en formato CSV (sin límites ni API key, soporta 1min, 5min, 15min, 1h, 4h).
+9. **`download_dukascopy.py`:** Descargador gratuito de datos históricos institucionales en 1M directamente desde Dukascopy en formato CSV (sin límites, sin API key y sin librerías externas; soporta `--symbol`, `--symbols`, `--years`, `--start` y `--end` con reanudación automática).
 10. **`backtest.py`:** Motor de simulación histórica de la estrategia TRIDENT 415 con curva de capital y métricas de rendimiento.
 11. **`xauusd_mtf_sr.pine`:** Indicador completo para TradingView en Pine Script v5 con alertas JSON webhook.
 12. **`TRIDENT_MT5_MANUAL.md`:** Manual de instalación, configuración, escáner semanal multi-activo y ejecución del bot MT5 para TRIDENT 415.

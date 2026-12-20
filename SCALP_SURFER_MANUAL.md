@@ -107,16 +107,17 @@ Para evaluar el desempeño histórico sobre datos de 1 minuto antes de operar en
 
 ### A. Descargar Datos Históricos de 1 Minuto
 ```bash
-python download_dukascopy.py --symbols XAUUSD EURUSD --intervals 1min --years 1
+# Descarga gratuita desde Dukascopy para 1, 2 o 3 años (sin API keys ni librerías externas)
+python download_dukascopy.py --symbols GOLD EURUSD USNDAQ100 USA30 --years 3
 ```
 
 ### B. Simulación Oficial (Con Filtro 1H y Horario de Sesiones)
 ```bash
-# Simulación en Oro (XAU/USD)
-python backtest_scalp.py --csv data/XAU_USD_1min.csv --symbol "XAU/USD" --capital 1000 --risk 0.005 --rr 1.5
+# Simulación en Oro (GOLD)
+python backtest_scalp.py --csv data/GOLD_1min_3y.csv --symbol "GOLD" --capital 1000 --risk 0.005 --rr 1.5
 
-# Simulación en Euro (EUR/USD)
-python backtest_scalp.py --csv data/EUR_USD_1min.csv --symbol "EUR/USD" --capital 1000 --risk 0.005 --rr 1.5
+# Simulación en Euro (EURUSD)
+python backtest_scalp.py --csv data/EURUSD_1min_3y.csv --symbol "EURUSD" --capital 1000 --risk 0.005 --rr 1.5
 ```
 
 ### C. Simulación Comparativa A/B (Sin Filtro 1H)

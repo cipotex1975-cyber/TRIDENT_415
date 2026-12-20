@@ -51,6 +51,13 @@ SYMBOL_MAP = {
     "GBPUSD": "GBP-USD",
     "AUDUSD": "AUD-USD",
     "USDCAD": "USD-CAD",
+    "GBPJPY": "GBP-JPY",
+    "EURJPY": "EUR-JPY",
+    # Crypto
+    "BTCUSD": "BTC-USD",
+    "BTC": "BTC-USD",
+    "ETHUSD": "ETH-USD",
+    "ETH": "ETH-USD",
 }
 
 HEADERS = {
@@ -217,18 +224,48 @@ def download_historical_data(
 
 def main():
     parser = argparse.ArgumentParser(description="Descargar Historial de 1 Minuto de Dukascopy en CSV")
-    parser.add_argument("--symbol", type=str, required=True, help="Símbolo (ej: USA100, USA500, DEU40, XAUUSD)")
-    parser.add_argument("--start", type=str, default="2024-01-01", help="Fecha inicio YYYY-MM-DD")
-    parser.add_argument("--end", type=str, default=datetime.date.today().strftime("%Y-%m-%d"), help="Fecha fin YYYY-MM-DD")
-    parser.add_argument("--out", type=str, default=None, help="Ruta archivo CSV de salida")
+    parser.add_argument("--symbol", type=str, default=None, help="Símbolo individual (ej: USA30, USA100, XAUUSD, EURUSD)")
+    parser.add_argument("--symbols", type=str, nargs="+", default=None, help="Uno o más símbolos (ej: --symbols USA30 GOLD EURUSD)")
+    parser.add_argument("--years", type=int, default=None, help="Número de años hacia atrás a descargar (ej: --years 3)")
+    parser.add_argument("--start", type=str, default=None, help="Fecha inicio YYYY-MM-DD")
+    parser.add_argument("--end", type=str, default=None, help="Fecha fin YYYY-MM-DD (por defecto hoy)")
+    parser.add_argument("--intervals", "--interval", type=str, default="1min", help="Intervalo de velas (1min)")
+    parser.add_argument("--out", type=str, default=None, help="Ruta archivo CSV de salida (solo para un símbolo)")
     args = parser.parse_args()
 
-    clean_sym = args.symbol.replace("/", "").replace(".", "").upper()
-    start_d = datetime.date.fromisoformat(args.start)
-    end_d = datetime.date.fromisoformat(args.end)
-    out_file = args.out or f"data/{clean_sym}_1min_3y.csv"
+    targets = []
+    if args.symbols:
+        targets.extend(args.symbols)
+    if args.symbol:
+        targets.append(args.symbol)
 
-    download_historical_data(args.symbol, start_d, end_d, out_file)
+    if not targets:
+        parser.print_help()
+        print("\n[Error] Debes especificar al menos un símbolo con --symbol o --symbols (ej. --symbol USA30 o --symbols USA30 GOLD).")
+        sys.exit(1)
+
+    today = datetime.date.today()
+    if args.end:
+        end_d = datetime.date.fromisoformat(args.end)
+    else:
+        end_d = today
+
+    if args.start:
+        start_d = datetime.date.fromisoformat(args.start)
+    elif args.years:
+        start_d = end_d - datetime.timedelta(days=int(args.years * 365.25))
+    else:
+        # Por defecto 3 años
+        start_d = end_d - datetime.timedelta(days=int(3 * 365.25))
+
+    for sym in targets:
+        clean_sym = sym.replace("/", "").replace(".", "").replace("-", "").upper()
+        if len(targets) == 1 and args.out:
+            out_file = args.out
+        else:
+            out_file = f"data/{clean_sym}_1min_3y.csv"
+
+        download_historical_data(sym, start_d, end_d, out_file)
 
 
 if __name__ == "__main__":

@@ -29,17 +29,30 @@ El script `download_data.py` descarga velas de `4h`, `15min` y `5min` desde Twel
    ```
 
 ### Opción B: Descargar varios años gratis con Dukascopy (`download_dukascopy.py`)
-Si quieres descargar **2, 3 o más años** sin gastar créditos de TwelveData ni usar API key:
+Si quieres descargar **1, 2, 3 o más años** en temporalidad de 1 minuto (M1) de forma 100% gratuita, sin límites y sin requerir ninguna API key ni librerías externas (utiliza librerías estándar de Python):
 
-1. Instala la librería (solo en tu PC/Codespace):
+1. **Descargar uno o varios activos para 3 años:**
    ```powershell
-   pip install dukascopy-python
+   # Un solo símbolo (ejemplo: Dow Jones / US30)
+   python download_dukascopy.py --symbol USA30 --years 3
+
+   # Varios símbolos en un solo comando
+   python download_dukascopy.py --symbols USA30 USA100 GOLD EURUSD USDCAD --years 3
    ```
-2. Descarga los datos en `data/*.csv`:
+
+2. **Descargar con rango de fechas específico:**
    ```powershell
-   python download_dukascopy.py --years 3 --symbols XAU/USD EUR/USD USD/CAD USD/JPY GBP/JPY
-   python download_dukascopy.py --years 3 --symbols BTC/USD
+   python download_dukascopy.py --symbol USA100 --start 2023-01-01 --end 2026-12-18
    ```
+
+3. **Tabla de símbolos soportados:**
+   * **Índices USA:** `USA30` (Dow Jones / US30), `USA100` o `USNDAQ100` (Nasdaq 100), `USA500` (S&P 500)
+   * **Índices Europa:** `DEU40` o `DAX40` (DAX 40)
+   * **Metales:** `GOLD` o `XAUUSD` (Oro)
+   * **Forex:** `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `USDCAD`, `GBPJPY`, `EURJPY`
+   * **Cripto:** `BTCUSD`, `ETHUSD`
+
+*Los archivos se guardan automáticamente en `data/<SIMBOLO>_1min_3y.csv` con columnas `datetime, open, high, low, close, tick_volume` listos para cualquier simulador u optimizador.*
 
 ---
 

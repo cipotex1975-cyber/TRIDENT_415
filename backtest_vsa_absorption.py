@@ -368,17 +368,41 @@ def run_vsa_backtest(
     dts_5m = df_5m["datetime"].values
     dts_1h = df_1h["datetime"].values
 
+    # Pre-extracción a arrays NumPy para velocidad C pura (100x más rápido que .iloc)
+    dts_1m_arr = df_1m["datetime"].values
+    dts_1m_list = df_1m["datetime"].tolist()
+    opens_1m = df_1m["open"].values
+    highs_1m = df_1m["high"].values
+    lows_1m = df_1m["low"].values
+    closes_1m = df_1m["close"].values
+    atrs_1m = df_1m["atr"].values
+
+    c5_arr = df_5m["close"].values
+    h5_arr = df_5m["high"].values
+    l5_arr = df_5m["low"].values
+    rng5_arr = df_5m["range"].values
+    rvol5_arr = df_5m["rvol"].values
+    l_wick_r_arr = df_5m["lower_wick_ratio"].values
+    u_wick_r_arr = df_5m["upper_wick_ratio"].values
+
+    atr_1h_arr = df_1h["atr"].values
+    ema50_1h_arr = df_1h["ema50"].values
+
     last_processed_5m_dt = None
 
     for i in range(120, n_bars_1m):
-        row_1m = df_1m.iloc[i]
-        dt_1m = row_1m["datetime"]
+        dt_1m = dts_1m_list[i]
+        h1 = highs_1m[i]
+        l1 = lows_1m[i]
+        c1 = closes_1m[i]
+        o1 = opens_1m[i]
+        atr1 = atrs_1m[i]
 
         # 1. GESTIÓN DE TRADE ACTIVO
         if active_trade is not None:
             t = active_trade
             if t["type"] == "BUY":
-                if row_1m["high"] >= t["tp"]:
+                if h1 >= t["tp"]:
                     pnl_cash = t["risk_cash"] * rr_ratio
                     capital += pnl_cash
                     t.update({
@@ -394,7 +418,7 @@ def run_vsa_backtest(
                     active_trade = None
                     last_trade_bar = i
                     continue
-                elif row_1m["low"] <= t["sl"]:
+                elif l1 <= t["sl"]:
                     pnl_cash = -t["risk_cash"]
                     capital += pnl_cash
                     t.update({
@@ -411,7 +435,7 @@ def run_vsa_backtest(
                     last_trade_bar = i
                     continue
             elif t["type"] == "SELL":
-                if row_1m["low"] <= t["tp"]:
+                if l1 <= t["tp"]:
                     pnl_cash = t["risk_cash"] * rr_ratio
                     capital += pnl_cash
                     t.update({
@@ -427,7 +451,7 @@ def run_vsa_backtest(
                     active_trade = None
                     last_trade_bar = i
                     continue
-                elif row_1m["high"] >= t["sl"]:
+                elif h1 >= t["sl"]:
                     pnl_cash = -t["risk_cash"]
                     capital += pnl_cash
                     t.update({
@@ -454,12 +478,12 @@ def run_vsa_backtest(
                 stats_diag["orders_expired"] += 1
             else:
                 # Comprobar invalidación previa al relleno
-                if (p["type"] == "BUY" and row_1m["low"] <= p["sl"]) or (p["type"] == "SELL" and row_1m["high"] >= p["sl"]):
+                if (p["type"] == "BUY" and l1 <= p["sl"]) or (p["type"] == "SELL" and h1 >= p["sl"]):
                     pending_order = None
                     stats_diag["orders_expired"] += 1
                 else:
                     # Comprobar activación (fill)
-                    if p["type"] == "BUY" and row_1m["low"] <= p["entry_price"]:
+                    if p["type"] == "BUY" and l1 <= p["entry_price"]:
                         active_trade = {
                             "type": "BUY",
                             "entry_time": dt_1m,
@@ -477,7 +501,7 @@ def run_vsa_backtest(
                         pending_order = None
                         stats_diag["orders_filled"] += 1
                         continue
-                    elif p["type"] == "SELL" and row_1m["high"] >= p["entry_price"]:
+                    elif p["type"] == "SELL" and h1 >= p["entry_price"]:
                         active_trade = {
                             "type": "SELL",
                             "entry_time": dt_1m,
@@ -516,24 +540,23 @@ def run_vsa_backtest(
         # Se verifica cada vez que cierra una vela de 5M (en minutos múltiplos de 5: :00, :05, :10...)
         if dt_1m.minute % 5 == 0 and dt_1m != last_processed_5m_dt:
             last_processed_5m_dt = dt_1m
-            dt_np = np.datetime64(dt_1m)
+            dt_np = dts_1m_arr[i]
             
             # Buscar vela 5M cerrada anterior mediante búsqueda binaria instantánea O(log N)
             idx_5m = np.searchsorted(dts_5m, dt_np, side="right") - 1
             if idx_5m >= 1:
-                last_5m = df_5m.iloc[idx_5m - 1]
-                c5 = last_5m["close"]
-                h5 = last_5m["high"]
-                l5 = last_5m["low"]
-                rng5 = last_5m["range"]
-                rvol5 = last_5m["rvol"]
-                l_wick_r = last_5m["lower_wick_ratio"]
-                u_wick_r = last_5m["upper_wick_ratio"]
+                c5 = c5_arr[idx_5m - 1]
+                h5 = h5_arr[idx_5m - 1]
+                l5 = l5_arr[idx_5m - 1]
+                rng5 = rng5_arr[idx_5m - 1]
+                rvol5 = rvol5_arr[idx_5m - 1]
+                l_wick_r = l_wick_r_arr[idx_5m - 1]
+                u_wick_r = u_wick_r_arr[idx_5m - 1]
 
                 # Obtener ATR y EMA 50 de 1H más reciente para definir zona de tolerancia y tendencia
                 idx_1h = np.searchsorted(dts_1h, dt_np, side="right") - 1
-                atr_1h = df_1h["atr"].iloc[idx_1h - 1] if idx_1h >= 1 else (rng5 * 3)
-                ema50_1h = df_1h["ema50"].iloc[idx_1h - 1] if idx_1h >= 1 else None
+                atr_1h = atr_1h_arr[idx_1h - 1] if idx_1h >= 1 else (rng5 * 3)
+                ema50_1h = ema50_1h_arr[idx_1h - 1] if idx_1h >= 1 else None
                 if np.isnan(atr_1h) or atr_1h <= 0:
                     atr_1h = rng5 * 3
 
@@ -548,7 +571,8 @@ def run_vsa_backtest(
 
                 # Evaluar interacción con niveles S/R activos antes de este momento
                 # Solo usar pivotes ocurridos al menos 1 barra de 1H antes para evitar look-ahead
-                valid_pivots = [p for p in sr_pivots if p["time"] <= (dt_1m - timedelta(hours=2))]
+                cutoff_np = dt_np - np.timedelta64(2, 'h')
+                valid_pivots = [p for p in sr_pivots if p["time"] <= cutoff_np]
 
                 if valid_pivots and rng5 > 0 and rvol5 >= rvol_threshold:
                     # Comprobar absorción compradora en Soporte (BUY)
@@ -564,7 +588,7 @@ def run_vsa_backtest(
                             "extreme_wick": l5,
                             "candle_high": h5,
                             "rvol_5m": rvol5,
-                            "atr_1m": row_1m["atr"] if not np.isnan(row_1m["atr"]) else (rng5 * 0.3)
+                            "atr_1m": atr1 if not np.isnan(atr1) else (rng5 * 0.3)
                         }
                         stats_diag["absorption_5m"] += 1
 
@@ -581,7 +605,7 @@ def run_vsa_backtest(
                             "extreme_wick": h5,
                             "candle_low": l5,
                             "rvol_5m": rvol5,
-                            "atr_1m": row_1m["atr"] if not np.isnan(row_1m["atr"]) else (rng5 * 0.3)
+                            "atr_1m": atr1 if not np.isnan(atr1) else (rng5 * 0.3)
                         }
                         stats_diag["absorption_5m"] += 1
 
@@ -595,14 +619,12 @@ def run_vsa_backtest(
                 active_absorption = None
                 continue
 
-            sub_1m = df_1m.iloc[i - choch_lookback_1m : i]
-            c1 = row_1m["close"]
-            atr_1m = row_1m["atr"] if not np.isnan(row_1m["atr"]) else a["atr_1m"]
+            atr_1m = atr1 if not np.isnan(atr1) else a["atr_1m"]
 
             if a["type"] == "BUY":
                 # Micro-CHoCH alcista: cerrar por encima del swing high reciente en 1M
-                recent_swing_h = sub_1m["high"].max()
-                if c1 > recent_swing_h and c1 > row_1m["open"]:
+                recent_swing_h = np.max(highs_1m[i - choch_lookback_1m : i])
+                if c1 > recent_swing_h and c1 > o1:
                     # Señal confirmada
                     stats_diag["choch_1m"] += 1
                     sl_dist = (c1 - a["extreme_wick"]) + (0.25 * atr_1m)
@@ -654,8 +676,8 @@ def run_vsa_backtest(
 
             elif a["type"] == "SELL":
                 # Micro-CHoCH bajista: cerrar por debajo del swing low reciente en 1M
-                recent_swing_l = sub_1m["low"].min()
-                if c1 < recent_swing_l and c1 < row_1m["open"]:
+                recent_swing_l = np.min(lows_1m[i - choch_lookback_1m : i])
+                if c1 < recent_swing_l and c1 < o1:
                     # Señal confirmada
                     stats_diag["choch_1m"] += 1
                     sl_dist = (a["extreme_wick"] - c1) + (0.25 * atr_1m)

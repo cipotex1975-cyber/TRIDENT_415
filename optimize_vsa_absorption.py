@@ -200,7 +200,7 @@ def optimize_symbol(
     os.makedirs(output_dir, exist_ok=True)
     sym_clean = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
     csv_out = os.path.join(output_dir, f"optimization_vsa_{sym_clean}.csv")
-    df_results.sort_values(by=["score", "profit_factor", "net_r"], ascending=False, inplace=True)
+    df_results = df_results.sort_values(by=["score", "profit_factor", "net_r"], ascending=False)
     df_results.to_csv(csv_out, index=False)
     print(f"[Auditoría] ✓ Tabla completa de optimización guardada en: {csv_out}")
 

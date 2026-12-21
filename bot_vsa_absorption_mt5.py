@@ -762,7 +762,7 @@ def main():
                 symbols_list.append(s_clean)
 
     global bot_logger
-    bot_logger = BotLogger("vsa_absorption_151", log_to_file=True, trades_csv="logs/vsa_absorption_trades.csv")
+    bot_logger = BotLogger("vsa_absorption_151")
 
     bot_logger.info("=================================================================")
     bot_logger.info("   🏛️ BOT MT5 VSA-ABSORPTION 151: WYCKOFF MULTI-TEMPORAL")

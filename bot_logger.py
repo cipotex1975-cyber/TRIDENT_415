@@ -178,6 +178,22 @@ class BotLogger:
 
         print(f"[Logger] ✓ Sistema de logging activo: Archivo Diario -> {self.log_file} | Auditoría -> {self.auditor.csv_path}")
 
+    def info(self, message: str):
+        """Imprime con formato de información."""
+        print(f"[Info] {message}")
+
+    def warning(self, message: str):
+        """Imprime con formato de advertencia."""
+        print(f"[Warning] ⚠️ {message}")
+
+    def error(self, message: str):
+        """Imprime con formato de error."""
+        print(f"[Error] ✕ {message}")
+
+    def critical(self, message: str):
+        """Imprime con formato crítico."""
+        print(f"[Critical] 🛑 {message}")
+
     def log(self, category: str, message: str):
         """Imprime con categoría formateada."""
         print(f"[{category.upper()}] {message}")

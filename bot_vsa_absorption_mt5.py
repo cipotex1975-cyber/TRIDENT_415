@@ -747,10 +747,19 @@ class VSAAbsorptionBot:
 
 def main():
     parser = argparse.ArgumentParser(description="Bot MT5 Estrategia VSA-Absorption 151")
-    parser.add_argument("--symbols", type=str, default="USNDAQ100,GOLD,EURUSD", help="Símbolos separados por coma")
+    parser.add_argument("--symbols", nargs="+", default=["USNDAQ100", "GOLD", "EURUSD"], help="Símbolos separados por coma o por espacio")
     parser.add_argument("--risk", type=float, default=0.01, help="Riesgo fraccional por trade (default: 0.01 = 1%)")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin órdenes reales")
     args = parser.parse_args()
+
+    # Procesar símbolos tanto si vienen separados por espacio (--symbols A B C) como por coma (--symbols A,B,C)
+    raw_symbols = args.symbols if isinstance(args.symbols, list) else [args.symbols]
+    symbols_list = []
+    for item in raw_symbols:
+        for s in item.split(","):
+            s_clean = s.strip()
+            if s_clean and s_clean not in symbols_list:
+                symbols_list.append(s_clean)
 
     global bot_logger
     bot_logger = BotLogger("vsa_absorption_151", log_to_file=True, trades_csv="logs/vsa_absorption_trades.csv")
@@ -777,7 +786,6 @@ def main():
             f"  Leverage: 1:{acc.leverage}"
         )
 
-    symbols_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
     bot_logger.info(f"Símbolos activos : {', '.join(symbols_list)}")
     bot_logger.info(f"Riesgo por trade : {args.risk * 100:.1f}%")
     bot_logger.info(f"Dry-Run          : {'Sí (Simulación)' if args.dry_run else 'No (Órdenes reales)'}")

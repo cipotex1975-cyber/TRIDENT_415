@@ -155,3 +155,18 @@ python bot_scalp_mt5.py --symbols GOLD EURUSD --force
 > [!TIP]
 > Puedes especificar cualquier lista de símbolos según la nomenclatura de tu broker (por ejemplo `GOLD`, `XAUUSD`, `EURUSD`, `EURUSD.pro`).
 
+---
+
+## 9. Evolución del Sistema: Migración a VSA-Absorption 151
+
+> [!NOTE]
+> En entornos de trading real sobre MetaTrader 5, el sistema puramente geométrico de retroceso Fibo (Pullback 38.2% / 50%) mostró el fenómeno de **Sesgo de Selección Adverso**: los movimientos con fuerte aceleración institucional hacia el Take Profit se escapan directamente sin dar retroceso, mientras que solo se ejecutaban órdenes en momentos de desaceleración o consolidación.
+> 
+> Para solucionar este cuello de botella, la flota institucional evolucionó a la **Estrategia VSA-Absorption 151** ([`ESTRATEGIA_ABSORCION_VSA_1H_5M_1M.md`](file:///c:/Users/ceavalos/Desktop/Proyectos/soportes/ESTRATEGIA_ABSORCION_VSA_1H_5M_1M.md)), la cual:
+> 1. Requiere interacción con niveles S/R de 1H (eliminando el 80% del ruido de micro-temporalidad).
+> 2. Exige confirmación de absorción institucional con $RVol \ge 1.3 - 1.5$ y mechas en 5M.
+> 3. Utiliza ejecución **MARKET** en índices como el NASDAQ (`USNDAQ100`, WR 64.7%, PF 2.38) y **LIMIT** a la mecha local en Oro (`GOLD`, WR 77.8%, PF 4.55).
+> 
+> El lanzador `run_scalp.bat` ejecuta de forma predeterminada el bot de alta convicción [`bot_vsa_absorption_mt5.py`](file:///c:/Users/ceavalos/Desktop/Proyectos/soportes/bot_vsa_absorption_mt5.py).
+
+

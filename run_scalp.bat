@@ -1,11 +1,11 @@
 @echo off
-title BOT SCALP-SURFER SMC - MT5 [USNDAQ100 GOLD AUDUSD]
-color 0A
+title BOT INSTITUCIONAL VSA-ABSORPTION 151 - MT5 [USNDAQ100 GOLD EURUSD]
+color 0B
 echo ============================================================
-echo      BOT SCALP-SURFER SMC - RETESTEO POST-CHOCH (M1)
-echo   Horario Wall Street: 07:30 AM - 01:30 PM GMT-6 (USNDAQ100)
-echo   Horario NY Forex:    06:30 AM - 11:30 AM GMT-6 (AUDUSD)
-echo   Activos: USNDAQ100 ^| GOLD ^| AUDUSD (PF 1.27)
+echo   🏛️ BOT INSTITUCIONAL VSA-ABSORPTION 151 (1H-5M-1M)
+echo   Horario Wall Street: 07:30 AM - 02:30 PM GMT-6 (USNDAQ100)
+echo   Horario Metales/NY:  01:00 AM - 05:00 AM / 06:30 AM - 01:30 PM (GOLD)
+echo   Activos: USNDAQ100 (Market) ^| GOLD (Limit) ^| EURUSD
 echo ============================================================
 echo.
 cd /d "%~dp0"
@@ -23,7 +23,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_scalp_retest_mt5.py --symbols USNDAQ100 GOLD AUDUSD
+%PY_CMD% .\bot_vsa_absorption_mt5.py --symbols USNDAQ100 GOLD EURUSD
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

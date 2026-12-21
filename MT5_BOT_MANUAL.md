@@ -1,6 +1,6 @@
-# 🤖 Manual de Operación: Bot SCALP-SURFER SMC en MetaTrader 5 (MT5)
+# 🤖 Manual de Operación: Bot VSA-ABSORPTION 151 & SCALP-SURFER en MetaTrader 5 (MT5)
 
-Este bot conecta **Python con MetaTrader 5** para ejecutar operaciones de scalping en **milisegundos** de forma 100% desatendida.
+Este repositorio contiene los bots de alta precisión cuantitativa para **MetaTrader 5** conectados vía la API oficial de Python, ejecutando operaciones en milisegundos de forma 100% desatendida.
 
 ---
 
@@ -36,24 +36,29 @@ El script lee automáticamente tu archivo `.env` para las notificaciones a Teleg
 
 ---
 
-## 4. Cómo Iniciar el Bot
+## 4. Cómo Iniciar el Bot Institucional VSA-Absorption 151 (Recomendado)
 
-1. Abre tu terminal de **MetaTrader 5** en tu cuenta Demo o Real (déjala abierta en segundo plano).
-2. En tu terminal de PowerShell, elige el modo de ejecución:
+La estrategia **VSA-Absorption 151** opera la sincronía 1H (S/R) $\to$ 5M (Absorción Wyckoff) $\to$ 1M (Micro-CHoCH), resolviendo los problemas de órdenes perdidas con ejecución híbrida (Market en NASDAQ y Limit al 50% de la mecha en Oro y Forex):
 
-### Modo Institucional (Recomendado - Respeta Sesiones Londres/NY):
+### Ejecución en un Clic:
+Haz doble clic en **`run_scalp.bat`** o **`run_vsa_bot.bat`**.
+
+### Ejecución por Consola:
 ```powershell
-# Monitorear Oro y Euro en las sesiones de alta liquidez
-python bot_scalp_mt5.py --symbols GOLD EURUSD
+# Ejecución estándar (Carga automática de JSONs por activo)
+python bot_vsa_absorption_mt5.py --symbols USNDAQ100 GOLD EURUSD
+
+# Modo Simulación (Dry-Run sin colocar órdenes reales)
+python bot_vsa_absorption_mt5.py --symbols USNDAQ100 GOLD EURUSD --dry-run
 ```
 
-### Modo Continuo 24 Horas (`--force`):
-Si quieres que el bot evalúe velas de 1 minuto y tome trades a cualquier hora del día (por ejemplo en la tarde o sesión asiática), agrega el parámetro `--force`:
-```powershell
-python bot_scalp_mt5.py --symbols GOLD EURUSD --force
-```
+---
 
-*(Nota: Adapta los nombres según tu broker, por ejemplo `GOLD` en FxPro, o `XAUUSD`, `EURUSD.pro`).*
+## 5. Estrategia Histórica SCALP-SURFER (Legacy)
+Si deseas ejecutar la estrategia geométrica anterior basada en barrida y CHoCH en 1M con retroceso Fibo:
+```powershell
+python bot_scalp_retest_mt5.py --symbols USNDAQ100 GOLD AUDUSD
+```
 
 ---
 

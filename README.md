@@ -24,7 +24,12 @@ Simulado sobre más de 1.1 millones de velas en los 5 pares líderes:
 
 ## 📁 Componentes del Sistema
 
-1. **`bot_trident_mt5.py`:** Bot de ejecución automática de la estrategia **TRIDENT 415** (4H $\to$ 15M $\to$ 5M) para MetaTrader 5 (MT5). Coloca órdenes pendientes Limit al 40% de retroceso, gestiona cancelación por timeout (30 min), opera con RR 1:2.0 y soporta carga dinámica de activos recomendados con `--from-watchlist`. Magic Number: `415002`.
+1. **`bot_vsa_absorption_mt5.py`:** Bot institucional de auto-ejecución MT5 para la estrategia **VSA-Absorption 151** (1H $\to$ 5M $\to$ 1M). Combina S/R de 1H con filtro de volumen Wyckoff en 5M ($RVol \ge 1.3 - 1.5$) y ejecución quirúrgica en 1M (MARKET para NASDAQ y LIMIT para Oro/Forex). Magic Number: `151001`.
+2. **`run_vsa_bot.bat`:** Lanzador por lotes en un clic para el bot VSA-Absorption 151 en Windows.
+3. **`backtest_vsa_absorption.py`:** Motor vectorizado de alta velocidad para simulación histórica de VSA-Absorption 151.
+4. **`optimize_vsa_absorption.py`:** Optimizador multi-núcleo en grilla exhaustiva (1,620 combinaciones) para calibrar el modo de entrada, R:R, RVol y S/R por activo.
+5. **`ESTRATEGIA_ABSORCION_VSA_1H_5M_1M.md`:** Documentación técnica completa de la estrategia VSA-Absorption 151 y resultados cuantitativos.
+6. **`bot_trident_mt5.py`:** Bot de ejecución automática de la estrategia **TRIDENT 415** (4H $\to$ 15M $\to$ 5M) para MetaTrader 5 (MT5). Coloca órdenes pendientes Limit al 40% de retroceso, gestiona cancelación por timeout (30 min), opera con RR 1:2.0 y soporta carga dinámica de activos recomendados con `--from-watchlist`. Magic Number: `415002`.
 2. **`scan_trident_weekly.py`:** Escáner semanal multi-activo (Forex, Metales, Índices y Acciones Líderes como NVDA, AAPL). Clasifica oportunidades con un Opportunity Score (0-100), genera gráficos técnicos 4H en tema oscuro enviados a Telegram y exporta la selección a `watchlist_trident.json`.
 3. **`run_scanner.bat`:** Lanzador por lotes del escáner semanal con soporte para modo continuo `--daemon` (ideal para VPS, chequeo autónomo los domingos) o escaneo manual inmediato (`--now`).
 4. **`run_fleet.bat`:** Lanzador maestro de la flota institucional completa en 4 ventanas independientes: Bot Judas, Bot Scalp-Surfer, Bot Trident y Escáner Semanal en background.

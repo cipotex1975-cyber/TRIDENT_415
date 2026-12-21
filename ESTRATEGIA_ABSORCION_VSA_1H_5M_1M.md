@@ -149,10 +149,15 @@ A través de `optimize_vsa_absorption.py` se evaluaron 1,620 combinaciones param
 
 | Activo | Modo | R:R | RVol 5M | Wick % | LB 1H | Tol ATR | Macro 1H | Trades | Win Rate | Profit Factor | Net R | Max DD |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **EURUSD** | **MARKET** | **1:1.8** | **1.8x** | **35%** | **12** | **0.8** | **SÍ** | 8 | **87.5 %** | **12.60** | **+11.60 R** | **1.0 %** |
 | **GOLD / XAUUSD** | **LIMIT** | **1:1.3** | **1.5x** | **40%** | **5** | **0.4** | **SÍ** | 9 | **77.8 %** | **4.55** | **+7.10 R** | **1.0 %** |
 | **USNDAQ100 / USA100** | **MARKET** | **1:1.3** | **1.3x** | **50%** | **5** | **0.6** | **SÍ** | 17 | **64.7 %** | **2.38** | **+8.30 R** | **2.0 %** |
 
-> **Hallazgo Clave:** En índices de alta velocidad como el NASDAQ, el modo `MARKET` supera con creces al modo `LIMIT` al eliminar la pérdida de operaciones por falta de retroceso (*Fill Selection Bias*). En Metales (Oro), el modo `LIMIT` con retesteo a la mecha local permite entradas precisas con un 77.8% de Win Rate.
+> **Hallazgo Clave:** 
+> 1. En **EURUSD**, el modo `MARKET` con exigencia de alto volumen institucional ($RVol \ge 1.8x$) y zona fractal de 1H con lookback de 12 periodos logró un impresionante **87.5% de Win Rate** con un **Profit Factor de 12.60** y ratio **1:1.8**.
+> 2. En índices de alta velocidad como el **NASDAQ**, el modo `MARKET` supera con creces al modo `LIMIT` al eliminar la pérdida de operaciones por falta de retroceso (*Fill Selection Bias*).
+> 3. En Metales (**Oro**), el modo `LIMIT` con retesteo a la mecha local permite entradas de máxima precisión con un 77.8% de Win Rate.
+
 
 ---
 

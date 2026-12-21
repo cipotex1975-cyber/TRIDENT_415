@@ -1,0 +1,25 @@
+{
+    "symbol": "EURUSD",
+    "clean_symbol": "EURUSD",
+    "strategy": "VSA_ABSORPTION_151",
+    "parameters": {
+        "entry_mode": "market",
+        "rr_ratio": 1.8,
+        "rvol_threshold": 1.8,
+        "wick_ratio_min": 0.35,
+        "lookback_sr_1h": 12,
+        "zone_tol_atr": 0.8,
+        "use_macro_trend": true,
+        "max_pending_wait_m1": 8,
+        "choch_lookback_1m": 15,
+        "cooldown_bars_1m": 20
+    },
+    "performance": {
+        "total_trades": 8,
+        "win_rate": 87.5,
+        "profit_factor": 12.60,
+        "net_r": 11.60,
+        "max_drawdown_pct": 1.0,
+        "score": 62.75
+    }
+}

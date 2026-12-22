@@ -61,10 +61,12 @@ python bot_trident_mt5.py --symbols GOLD USDCHF USDJPY AUDUSD USDCAD --force
 3. **Gestión de Riesgo Integrada:**
    - Stop Loss calculado con el buffer ATR 0.8 sobre el rechazo de la mecha de 15M.
    - Take Profit fijado en ratio **1:2.0**.
-4. **Protección Macro contra Noticias y Spreads:**
+4. **Protección Macro contra Noticias, Correlación y Spreads:**
    - **Filtro de Noticias de Alto Impacto:** Se pausa automáticamente ante NFP, CPI, FOMC y declaraciones de bancos centrales.
+   - **Pre-News Break-Even en Posiciones Abiertas:** Si una posición ya está abierta y en ganancia cuando se aproxima una noticia de alto impacto, el bot mueve automáticamente el Stop Loss a Break-Even (+ spread) para blindar el capital contra latigazos de volatilidad. (Desactivable con `--no-pre-news-be`).
+   - **Filtro de Correlación Máxima por Divisa (`--max-currency-exposure 1`):** Impide la sobreexposición direccional en una misma divisa. Por ejemplo, si ya hay una posición compradora de USD abierta (como BUY USDCAD), el bot rechaza automáticamente cualquier otra señal que apueste a favor del USD (como SELL NZDUSD o BUY USDJPY), evitando acumular -3R de pérdida por un solo movimiento del DXY.
    - **Filtro de Spread:** Bloquea entradas si el spread en MT5 se amplía de forma anómala durante publicaciones económicas.
-   - Se puede desactivar con la bandera `--no-news-filter` si se desea operar sin restricciones.
+   - Se puede desactivar el filtro de noticias con la bandera `--no-news-filter` si se desea operar sin restricciones.
    - Lotaje calculado automáticamente según tu balance real para arriesgar el 1% (`RISK_PCT`).
 
 ---
@@ -160,14 +162,29 @@ Para evitar operar en horarios ilíquidos o con spreads ampliados:
 
 ---
 
-## 9. Lanzador Maestro de la Flota en VPS (`run_fleet.bat`)
+## 10. Calibración y Optimización de Pares (`optimize_trident.py`)
 
-Para operar 100% desatendido en VPS, ejecuta:
-```cmd
-run_fleet.bat
+Para evitar operar con parámetros genéricos `[Estándar]`, cada par debe calibrarse mediante búsqueda exhaustiva (Grid Search) sobre datos históricos de alta fidelidad:
+
+### Paso 1: Descargar Datos Históricos de Dukascopy (M1)
+Si el activo no está en la carpeta `data/`:
+```powershell
+python download_dukascopy.py --symbol USDCAD --years 3
+python download_dukascopy.py --symbol NZDUSD --years 3
+python download_dukascopy.py --symbol USDJPY --years 3
 ```
-Inicia 4 procesos en ventanas independientes:
-1. `BOT JUDAS SWING` (EURUSD, AUDUSD, USDCAD en sesión europea).
-2. `BOT SCALP-SURFER` (USNDAQ100, GOLD, AUDUSD en 1M).
-3. `BOT TRIDENT 415` (Activos dinámicos de la Watchlist semanal).
-4. `SCANNER SEMANAL TRIDENT` (Daemon en segundo plano esperando el fin de semana).
+*(Crea automáticamente `data/<SYMBOL>_1min_3y.csv` con velas exactas).*
+
+### Paso 2: Ejecutar el Optimizador Multi-Núcleo
+```powershell
+python optimize_trident.py --symbols USDCAD --months 12 --workers 4
+```
+* Genera automáticamente las temporalidades 4H, 15M y 5M a partir del histórico M1.
+* Evalúa combinaciones de: Lookback 4H (180, 250, 350), Ancho de Zona ATR (0.6, 0.8, 1.0), Wick Ratio 15M (1.3x a 2.2x), Retroceso Límite (38%, 40%, 50%) y R:R (1:1.8 a 1:2.5).
+* Imprime la tabla Top 5 con Win Rate, Profit Factor, Net R y Drawdown.
+* Guarda automáticamente el perfil ganador en `config_trident_<SYMBOL>.json` para que `bot_trident_mt5.py` lo cargue al iniciar.
+
+### Modo Rápido (Quick Calibration):
+```powershell
+python optimize_trident.py --symbols USDCAD NZDUSD --months 12 --quick
+```

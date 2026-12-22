@@ -388,6 +388,233 @@ def cancel_expired_pending_orders(configs: Optional[dict] = None):
                     )
 
 
+def get_symbol_currency_exposure(symbol: str, order_direction: str) -> List[Tuple[str, str]]:
+    """
+    Desglosa el símbolo en sus monedas o activos subyacentes y su dirección (LONG o SHORT).
+    Ejemplos:
+      USDCAD BUY  -> [('USD', 'LONG'), ('CAD', 'SHORT')]
+      USDCAD SELL -> [('USD', 'SHORT'), ('CAD', 'LONG')]
+      NZDUSD SELL -> [('NZD', 'SHORT'), ('USD', 'LONG')]
+      USDJPY BUY  -> [('USD', 'LONG'), ('JPY', 'SHORT')]
+      GOLD BUY    -> [('GOLD', 'LONG'), ('USD', 'SHORT')]
+      USNDAQ100 BUY -> [('INDEX_US', 'LONG'), ('USD', 'SHORT')]
+      DEU40 BUY   -> [('INDEX_EU', 'LONG'), ('EUR', 'SHORT')]
+    """
+    clean = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").replace("+", "").upper()
+
+    # Metales
+    if clean in ("GOLD", "XAUUSD"):
+        base, quote = "GOLD", "USD"
+    elif clean in ("SILVER", "XAGUSD"):
+        base, quote = "SILVER", "USD"
+    # Índices USA
+    elif any(k in clean for k in ("NDAQ", "NAS", "USA100", "US100", "USA500", "US500", "US30", "DJ30", "DOW", "SPX")):
+        base, quote = "INDEX_US", "USD"
+    # Índices Europa
+    elif any(k in clean for k in ("DEU40", "GER40", "DAX")):
+        base, quote = "INDEX_EU", "EUR"
+    # Acciones US
+    elif clean in STOCK_SYMBOLS:
+        base, quote = clean, "USD"
+    # Forex estándar (6 letras)
+    elif len(clean) >= 6 and clean[:3].isalpha() and clean[3:6].isalpha():
+        base, quote = clean[:3], clean[3:6]
+    else:
+        base, quote = clean, ""
+
+    order_dir = order_direction.upper()
+    exposures = []
+    if order_dir == "BUY":
+        exposures.append((base, "LONG"))
+        if quote:
+            exposures.append((quote, "SHORT"))
+    else:  # SELL
+        exposures.append((base, "SHORT"))
+        if quote:
+            exposures.append((quote, "LONG"))
+
+    return exposures
+
+
+def check_currency_correlation_conflict(symbol: str, order_direction: str, max_exposure: int = 1) -> Tuple[bool, str]:
+    """
+    Verifica si abrir una orden en 'symbol' con 'order_direction' violaría el límite máximo
+    de exposición simultánea en alguna divisa clave.
+    Inspecciona tanto posiciones vivas como órdenes pendientes activas con MAGIC_NUMBER.
+    Retorna (hay_conflicto: bool, mensaje_detalle: str).
+    """
+    if mt5 is None or max_exposure <= 0:
+        return False, ""
+
+    proposed_exposures = get_symbol_currency_exposure(symbol, order_direction)
+    TRACKED_CURRENCIES = {"USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "GOLD", "SILVER"}
+
+    # Recopilar exposiciones activas
+    active_exposure_counts: Dict[Tuple[str, str], List[str]] = {}
+
+    # 1. Posiciones vivas
+    positions = mt5.positions_get()
+    if positions:
+        for pos in positions:
+            if pos.magic == MAGIC_NUMBER:
+                pos_dir = "BUY" if pos.type == mt5.ORDER_TYPE_BUY else "SELL"
+                exps = get_symbol_currency_exposure(pos.symbol, pos_dir)
+                for curr, d in exps:
+                    if curr in TRACKED_CURRENCIES:
+                        key = (curr, d)
+                        if key not in active_exposure_counts:
+                            active_exposure_counts[key] = []
+                        active_exposure_counts[key].append(f"Pos #{pos.ticket} ({pos.symbol})")
+
+    # 2. Órdenes pendientes
+    orders = mt5.orders_get()
+    if orders:
+        for ord in orders:
+            if ord.magic == MAGIC_NUMBER:
+                ord_dir = "BUY" if ord.type in (mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_BUY_STOP) else "SELL"
+                exps = get_symbol_currency_exposure(ord.symbol, ord_dir)
+                for curr, d in exps:
+                    if curr in TRACKED_CURRENCIES:
+                        key = (curr, d)
+                        if key not in active_exposure_counts:
+                            active_exposure_counts[key] = []
+                        active_exposure_counts[key].append(f"Orden #{ord.ticket} ({ord.symbol})")
+
+    # Validar contra exposiciones propuestas
+    for curr, d in proposed_exposures:
+        if curr in TRACKED_CURRENCIES:
+            current_active = active_exposure_counts.get((curr, d), [])
+            if len(current_active) >= max_exposure:
+                detail = f"Límite de exposición ({max_exposure}) alcanzado para {curr} [{d}]. Activas: {', '.join(current_active)}"
+                return True, detail
+
+    return False, ""
+
+
+def protect_open_positions_pre_news(economic_cal: Optional[EconomicCalendar]):
+    """
+    Verifica posiciones vivas de TRIDENT 415. Si el símbolo está en ventana de noticias
+    de alto impacto y la posición está en ganancia (al menos cubriendo spread), mueve el SL a Break-Even.
+    """
+    if not economic_cal or mt5 is None:
+        return
+
+    positions = mt5.positions_get()
+    if not positions:
+        return
+
+    now_utc = datetime.now(timezone.utc)
+
+    for pos in positions:
+        if pos.magic != MAGIC_NUMBER:
+            continue
+
+        sym = pos.symbol
+        is_blackout, news_reason = economic_cal.is_news_blackout(sym, now_utc)
+        if not is_blackout:
+            continue
+
+        sym_info = mt5.symbol_info(sym)
+        if not sym_info:
+            continue
+
+        digits = sym_info.digits
+        point = sym_info.point
+        spread_pts = sym_info.spread
+        buffer_pts = max(spread_pts, 2) * point
+
+        entry_price = pos.price_open
+        current_sl = pos.sl
+        current_price = pos.price_current
+        pos_type = pos.type
+
+        if pos_type == mt5.ORDER_TYPE_BUY:
+            # Si ya tiene SL en o por encima de Break-Even, ya está blindada
+            if current_sl >= entry_price:
+                continue
+
+            gain_dist = current_price - entry_price
+            if gain_dist > buffer_pts:
+                new_sl = round(entry_price + buffer_pts, digits)
+                if new_sl < current_price:
+                    request = {
+                        "action": mt5.TRADE_ACTION_SLTP,
+                        "position": pos.ticket,
+                        "symbol": sym,
+                        "sl": new_sl,
+                        "tp": pos.tp,
+                        "magic": MAGIC_NUMBER,
+                    }
+                    res = mt5.order_send(request)
+                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                        msg = (
+                            f"🛡️ <b>TRIDENT 415 — Pre-News Break-Even Activado</b>\n"
+                            f"━━━━━━━━━━━━━━━━━━━━━\n"
+                            f"Posición #{pos.ticket} en <b>{sym}</b> (BUY)\n"
+                            f"📍 Entrada: {entry_price:.{digits}f} | Precio actual: {current_price:.{digits}f}\n"
+                            f"🔒 Nuevo SL: {new_sl:.{digits}f} (BE + spread)\n"
+                            f"📰 Evento: <i>{news_reason}</i>\n"
+                            f"━━━━━━━━━━━━━━━━━━━━━\n"
+                            f"<i>Posición blindada contra volatilidad de noticias.</i>"
+                        )
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Pre-News BE] #{pos.ticket} ({sym}) protegido a Break-Even ({new_sl}) ante noticia: {news_reason}")
+                        if bot_logger:
+                            bot_logger.trade_event(
+                                symbol=sym,
+                                event_type="PRE_NEWS_BREAKEVEN",
+                                ticket=pos.ticket,
+                                price=current_price,
+                                sl=new_sl,
+                                tp=pos.tp,
+                                reason=f"Pre-News BE ({news_reason})",
+                                magic=MAGIC_NUMBER,
+                            )
+                        send_telegram(msg)
+
+        elif pos_type == mt5.ORDER_TYPE_SELL:
+            # Si ya tiene SL en o por debajo de Break-Even, ya está blindada
+            if current_sl > 0 and current_sl <= entry_price:
+                continue
+
+            gain_dist = entry_price - current_price
+            if gain_dist > buffer_pts:
+                new_sl = round(entry_price - buffer_pts, digits)
+                if new_sl > current_price:
+                    request = {
+                        "action": mt5.TRADE_ACTION_SLTP,
+                        "position": pos.ticket,
+                        "symbol": sym,
+                        "sl": new_sl,
+                        "tp": pos.tp,
+                        "magic": MAGIC_NUMBER,
+                    }
+                    res = mt5.order_send(request)
+                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                        msg = (
+                            f"🛡️ <b>TRIDENT 415 — Pre-News Break-Even Activado</b>\n"
+                            f"━━━━━━━━━━━━━━━━━━━━━\n"
+                            f"Posición #{pos.ticket} en <b>{sym}</b> (SELL)\n"
+                            f"📍 Entrada: {entry_price:.{digits}f} | Precio actual: {current_price:.{digits}f}\n"
+                            f"🔒 Nuevo SL: {new_sl:.{digits}f} (BE + spread)\n"
+                            f"📰 Evento: <i>{news_reason}</i>\n"
+                            f"━━━━━━━━━━━━━━━━━━━━━\n"
+                            f"<i>Posición blindada contra volatilidad de noticias.</i>"
+                        )
+                        print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Pre-News BE] #{pos.ticket} ({sym}) protegido a Break-Even ({new_sl}) ante noticia: {news_reason}")
+                        if bot_logger:
+                            bot_logger.trade_event(
+                                symbol=sym,
+                                event_type="PRE_NEWS_BREAKEVEN",
+                                ticket=pos.ticket,
+                                price=current_price,
+                                sl=new_sl,
+                                tp=pos.tp,
+                                reason=f"Pre-News BE ({news_reason})",
+                                magic=MAGIC_NUMBER,
+                            )
+                        send_telegram(msg)
+
+
 def execute_trident_order(
     symbol: str,
     order_direction: str,
@@ -399,8 +626,15 @@ def execute_trident_order(
     chart_bytes: Optional[bytes] = None,
     macro_trend: str = "",
     audit_details: str = "",
+    max_currency_exposure: int = 1,
 ):
     """Coloca orden pendiente Limit en MT5 o entra a mercado si el precio ya está en zona."""
+    # Verificación final de seguridad de correlación
+    has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, order_direction, max_exposure=max_currency_exposure)
+    if has_conflict:
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Orden {order_direction} en {symbol} bloqueada antes del envío: {conflict_msg}")
+        return False
+
     sym_info = mt5.symbol_info(symbol)
     if not sym_info:
         print(f"Error: no se encontró info para {symbol}")
@@ -515,7 +749,7 @@ def execute_trident_order(
         return False
 
 
-def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
+def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_currency_exposure: int = 1):
     """Motor de análisis de 3 marcos temporales (4H -> 15M -> 5M) para MT5 usando configuración por símbolo."""
     if cfg is None:
         cfg = DEFAULT_CONFIG
@@ -660,6 +894,20 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
         if sym_state["bars_bear"] < valid_window_5m and sym_state["bear_rej_level"] is not None:
             sym_state["bars_bear"] += 1
             if c5["close"] < c5["open"] and c5["close"] < prev5["low"]:
+                # Filtro de Correlación Máxima de Divisas
+                has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, "SELL", max_exposure=max_currency_exposure)
+                if has_conflict:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Señal SELL en {symbol} descartada -> {conflict_msg}")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            event_type="CORRELATION_BLOCKED",
+                            reason=conflict_msg,
+                            magic=MAGIC_NUMBER,
+                        )
+                    sym_state["bars_bear"] = 999
+                    return
+
                 limit_entry = c5["low"] + (c5["high"] - c5["low"]) * limit_retrace
                 sl = sym_state["bear_rej_level"] + (atr5 * sl_buffer_atr if not np.isnan(atr5) else 0)
                 risk = max(sl - limit_entry, 1e-5)
@@ -673,7 +921,8 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
                 )
                 if execute_trident_order(
                     symbol, "SELL", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace,
-                    chart_bytes=chart, macro_trend="BEAR (4H -1)", audit_details=audit_details
+                    chart_bytes=chart, macro_trend="BEAR (4H -1)", audit_details=audit_details,
+                    max_currency_exposure=max_currency_exposure,
                 ):
                     sym_state["last_trade_time"] = datetime.now()
 
@@ -681,6 +930,20 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
         if sym_state["bars_bull"] < valid_window_5m and sym_state["bull_rej_level"] is not None:
             sym_state["bars_bull"] += 1
             if c5["close"] > c5["open"] and c5["close"] > prev5["high"]:
+                # Filtro de Correlación Máxima de Divisas
+                has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, "BUY", max_exposure=max_currency_exposure)
+                if has_conflict:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Señal BUY en {symbol} descartada -> {conflict_msg}")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            event_type="CORRELATION_BLOCKED",
+                            reason=conflict_msg,
+                            magic=MAGIC_NUMBER,
+                        )
+                    sym_state["bars_bull"] = 999
+                    return
+
                 limit_entry = c5["high"] - (c5["high"] - c5["low"]) * limit_retrace
                 sl = sym_state["bull_rej_level"] - (atr5 * sl_buffer_atr if not np.isnan(atr5) else 0)
                 risk = max(limit_entry - sl, 1e-5)
@@ -694,7 +957,8 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None):
                 )
                 if execute_trident_order(
                     symbol, "BUY", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace,
-                    chart_bytes=chart, macro_trend="BULL (4H +1)", audit_details=audit_details
+                    chart_bytes=chart, macro_trend="BULL (4H +1)", audit_details=audit_details,
+                    max_currency_exposure=max_currency_exposure,
                 ):
                     sym_state["last_trade_time"] = datetime.now()
 
@@ -707,6 +971,8 @@ def main():
     parser.add_argument("--force", action="store_true", help="Ignorar filtro de horarios Londres/NY")
     parser.add_argument("--no-news-filter", action="store_true", help="Desactivar filtro automático de noticias de alto impacto")
     parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado automático de archivo log en disco")
+    parser.add_argument("--max-currency-exposure", type=int, default=1, help="Máximo de órdenes/posiciones simultáneas en la misma dirección de una divisa (default 1)")
+    parser.add_argument("--no-pre-news-be", action="store_true", help="Desactivar movimiento automático a Break-Even de trades abiertos ante noticias")
     args = parser.parse_args()
 
     global bot_logger
@@ -769,6 +1035,8 @@ def main():
     print(f"Riesgo por trade : {RISK_PCT * 100:.1f}%")
     print(f"Magic Number     : {MAGIC_NUMBER}")
     print(f"Filtro Noticias  : {'Desactivado (--no-news-filter)' if args.no_news_filter else 'Activo (NFP, CPI, FOMC + Spread Dinámico)'}")
+    print(f"Filtro Correlac. : Activo (Máx {args.max_currency_exposure} exposición simultánea por divisa/dirección)")
+    print(f"Pre-News BE      : {'Desactivado (--no-pre-news-be)' if args.no_pre_news_be else 'Activo (Protege a BE si profit > 0 ante noticias)'}")
     print("Horario activo   : Forex/Metales/Índices (01:00-05:00 / 06:30-15:00) | Acciones (08:30-15:00 GMT-6)")
     print("--------------------------------------------------")
     print("Perfiles de Configuración Activos:")
@@ -800,13 +1068,17 @@ def main():
         while True:
             now_sv = datetime.now(EL_SALVADOR_TZ)
 
-            # Cancelar órdenes pendientes que hayan expirado
+            # 1. Cancelar órdenes pendientes que hayan expirado
             cancel_expired_pending_orders(configs)
 
-            # Monitorear según horario de sesión correspondiente a cada activo o con --force
+            # 2. Proteger posiciones abiertas a Break-Even ante noticias inminentes
+            if not args.no_pre_news_be and economic_cal:
+                protect_open_positions_pre_news(economic_cal)
+
+            # 3. Monitorear según horario de sesión correspondiente a cada activo o con --force
             for sym in active_symbols:
                 if args.force or in_session(now_sv, sym):
-                    analyze_symbol(sym, state, configs[sym])
+                    analyze_symbol(sym, state, configs[sym], max_currency_exposure=args.max_currency_exposure)
 
             time.sleep(15)  # Escaneo cada 15 segundos al ritmo de velas de 5 minutos
     except KeyboardInterrupt:

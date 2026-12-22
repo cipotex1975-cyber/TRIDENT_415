@@ -1,23 +1,23 @@
 {
-    "symbol": "XAU/USD",
+    "symbol": "XAUUSD",
     "clean_symbol": "XAUUSD",
     "strategy": "SCALP_SURFER_RETEST_PULLBACK",
-    "updated_at": "2026-12-04T20:15:00.568254",
+    "updated_at": "2026-12-20T17:56:37.226671",
     "parameters": {
         "rr_ratio": 2.0,
-        "pullback_pct": 0.382,
+        "pullback_pct": 0.5,
         "lookback_swing": 30,
-        "max_pullback_wait": 8,
+        "max_pullback_wait": 6,
         "max_choch_wait": 8,
-        "sl_atr_mult": 0.3,
+        "sl_atr_mult": 0.35,
         "cooldown_bars": 20
     },
     "performance": {
-        "total_trades": 217,
-        "win_rate": 38.25,
-        "profit_factor": 1.24,
-        "net_return_pct": 34.56,
-        "max_drawdown_pct": 11.7,
-        "score": 41.1
+        "total_trades": 812,
+        "win_rate": 37.81,
+        "profit_factor": 1.22,
+        "net_return_pct": 172.91,
+        "max_drawdown_pct": 18.91,
+        "score": 175.62
     }
 }

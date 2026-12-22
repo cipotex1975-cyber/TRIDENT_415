@@ -1,0 +1,23 @@
+{
+  "symbol": "GBPUSD",
+  "lookback_4h": 180,
+  "zone_atr_mult": 1.0,
+  "zone_tolerance": 0.2,
+  "wick_ratio_15m": 2.2,
+  "limit_retrace": 0.5,
+  "rr_ratio": 1.8,
+  "sl_buffer_atr": 0.6,
+  "valid_window_5m": 6,
+  "limit_activation_window": 6,
+  "cooldown_minutes": 120,
+  "stats": {
+    "win_rate": 54.2,
+    "profit_factor": 2.13,
+    "net_r": 12.4,
+    "trades": 24,
+    "max_drawdown_pct": 2.21,
+    "trades_per_month": 1.99,
+    "months_evaluated": 12
+  },
+  "optimized_at": "2026-12-22 11:19:27"
+}

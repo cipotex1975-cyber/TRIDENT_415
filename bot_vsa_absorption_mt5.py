@@ -326,6 +326,7 @@ class VSAAbsorptionBot:
         self.last_candle_times_1m: Dict[str, Optional[datetime]] = {s: None for s in symbols}
         self.last_candle_times_5m: Dict[str, Optional[datetime]] = {s: None for s in symbols}
         self.calendar = EconomicCalendar()
+        self.calendar.fetch_calendar()
 
         # Inicializar configuraciones por activo
         for s in self.symbols:
@@ -541,13 +542,15 @@ class VSAAbsorptionBot:
             return
 
         # 2. Filtro de Noticias de Alto Impacto
-        active_news, desc_news = self.calendar.is_news_blocked(symbol)
+        active_news, desc_news = self.calendar.is_news_blackout(symbol)
         if active_news:
             self.active_absorptions[symbol] = None
             return
 
         # 3. Filtro de Spread Dinámico
-        spread_ok, curr_spread, max_spread = is_spread_acceptable(symbol)
+        sym_info = mt5.symbol_info(symbol) if mt5 else None
+        curr_s = sym_info.spread if sym_info else 0
+        spread_ok, curr_spread, max_spread = is_spread_acceptable(symbol, curr_s)
         if not spread_ok:
             return
 

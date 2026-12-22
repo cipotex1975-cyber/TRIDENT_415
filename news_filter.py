@@ -253,12 +253,25 @@ class EconomicCalendar:
 
         return False, None
 
+    def is_news_blocked(self, symbol: str, current_time: Optional[datetime] = None) -> Tuple[bool, Optional[str]]:
+        """Alias de compatibilidad para is_news_blackout."""
+        return self.is_news_blackout(symbol, current_time)
 
-def is_spread_acceptable(symbol: str, current_spread: int, custom_max: Optional[int] = None) -> Tuple[bool, int, int]:
+
+def is_spread_acceptable(symbol: str, current_spread: Optional[int] = None, custom_max: Optional[int] = None) -> Tuple[bool, int, int]:
     """
     Verifica si el spread actual en puntos está dentro del límite permitido.
+    Si no se proporciona current_spread, se consulta dinámicamente desde MetaTrader 5.
     Retorna (es_aceptable, spread_actual, spread_maximo).
     """
+    if current_spread is None:
+        try:
+            import MetaTrader5 as mt5_internal
+            info = mt5_internal.symbol_info(symbol)
+            current_spread = info.spread if info else 0
+        except Exception:
+            current_spread = 0
+
     clean_sym = symbol.replace("/", "").replace(".", "").replace("#", "").upper()
 
     max_allowed = custom_max

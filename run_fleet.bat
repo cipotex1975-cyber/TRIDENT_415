@@ -9,7 +9,7 @@ start "BOT JUDAS SWING" "%~dp0run_judas.bat"
 timeout /t 3 /nobreak >nul
 
 echo [2/4] Lanzando BOT VSA-ABSORPTION 151 (USNDAQ100, GOLD, EURUSD)...
-start "BOT VSA-ABSORPTION 151" "%~dp0run_scalp.bat"
+start "BOT VSA-ABSORPTION 151" "%~dp0run_vsa_bot.bat"
 timeout /t 3 /nobreak >nul
 
 echo [3/4] Lanzando BOT TRIDENT 415 (Forex & GOLD Swing)...

@@ -560,6 +560,7 @@ def generate_4h_zone_chart(item: dict) -> Optional[bytes]:
 
 def run_weekly_scan(
     categories: Optional[List[str]] = None,
+    symbols: Optional[List[str]] = None,
     send_telegram: bool = True,
     top_n_export: int = 6
 ) -> List[dict]:
@@ -582,6 +583,17 @@ def run_weekly_scan(
     target_cats = categories if categories else list(UNIVERSE_CONFIG.keys())
     results: List[dict] = []
 
+    # Filtrar por símbolos específicos si se solicitó
+    target_symbols_filter = None
+    if symbols:
+        target_symbols_filter = [s.upper().replace("/", "").replace(".", "").replace("#", "") for s in symbols]
+        all_known = [s.upper() for cat_syms in UNIVERSE_CONFIG.values() for s in cat_syms]
+        custom_syms = [s for s in target_symbols_filter if s not in all_known]
+        if custom_syms:
+            UNIVERSE_CONFIG["CUSTOM"] = custom_syms
+            if "CUSTOM" not in target_cats:
+                target_cats.append("CUSTOM")
+
     # Cargar lista negra de activos ignorados
     blacklist = load_trident_blacklist()
     if blacklist:
@@ -592,6 +604,9 @@ def run_weekly_scan(
         print(f"\n🔍 Escaneando categoría [{cat}] ({len(symbols_list)} activos)...")
 
         for sym in symbols_list:
+            if target_symbols_filter and sym.upper() not in target_symbols_filter:
+                continue
+
             is_bl, bl_reason = is_symbol_blacklisted(sym, blacklist)
             if is_bl:
                 print(f"  🛑 {sym:10s} -> OMITIDO por Blacklist: {bl_reason}")
@@ -787,6 +802,7 @@ def main():
     parser.add_argument("--daemon", action="store_true", help="Modo continuo para VPS (auditoría automática semanal)")
     parser.add_argument("--now", action="store_true", help="Forzar escaneo inmediato ahora mismo")
     parser.add_argument("--categories", nargs="+", default=None, help="Filtrar por categorías: FOREX, METALS_ENERGY, INDICES, STOCKS")
+    parser.add_argument("--symbols", nargs="+", default=None, help="Filtrar por símbolos específicos (ej. SILVER o GOLD SILVER)")
     parser.add_argument("--top", type=int, default=6, help="Número de activos a exportar a watchlist_trident.json")
     parser.add_argument("--no-telegram", action="store_true", help="Desactivar notificaciones a Telegram")
     parser.add_argument("--interval", type=int, default=1800, help="Intervalo en segundos para chequeo de daemon (def: 1800s / 30m)")
@@ -797,6 +813,7 @@ def main():
     else:
         run_weekly_scan(
             categories=args.categories,
+            symbols=args.symbols,
             send_telegram=(not args.no_telegram),
             top_n_export=args.top
         )

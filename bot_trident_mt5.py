@@ -749,7 +749,7 @@ def execute_trident_order(
         return False
 
 
-def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_currency_exposure: int = 1):
+def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_currency_exposure: int = 1, allow_unoptimized: bool = False):
     """Motor de análisis de 3 marcos temporales (4H -> 15M -> 5M) para MT5 usando configuración por símbolo."""
     if cfg is None:
         cfg = DEFAULT_CONFIG
@@ -894,20 +894,6 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_cur
         if sym_state["bars_bear"] < valid_window_5m and sym_state["bear_rej_level"] is not None:
             sym_state["bars_bear"] += 1
             if c5["close"] < c5["open"] and c5["close"] < prev5["low"]:
-                # Filtro de Correlación Máxima de Divisas
-                has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, "SELL", max_exposure=max_currency_exposure)
-                if has_conflict:
-                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Señal SELL en {symbol} descartada -> {conflict_msg}")
-                    if bot_logger:
-                        bot_logger.trade_event(
-                            symbol=symbol,
-                            event_type="CORRELATION_BLOCKED",
-                            reason=conflict_msg,
-                            magic=MAGIC_NUMBER,
-                        )
-                    sym_state["bars_bear"] = 999
-                    return
-
                 limit_entry = c5["low"] + (c5["high"] - c5["low"]) * limit_retrace
                 sl = sym_state["bear_rej_level"] + (atr5 * sl_buffer_atr if not np.isnan(atr5) else 0)
                 risk = max(sl - limit_entry, 1e-5)
@@ -919,6 +905,48 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_cur
                     f"Trident SELL | 4H Trend:{trend_4h} | Rej15M:{sym_state['bear_rej_level']:.5f} | "
                     f"Break5M:{c5['close']:.5f} < {prev5['low']:.5f} | Retrace:{int(limit_retrace*100)}% | ATR5M:{atr5:.5f}"
                 )
+
+                # Filtro de Seguridad: Solo operar activos con perfil optimizado
+                is_opt = cfg.get("is_optimized", False)
+                if not is_opt and not allow_unoptimized:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⚠️ [ORDEN BLOQUEADA - PAR NO OPTIMIZADO] Señal SELL en {symbol}, pero NO se envió orden a MT5 porque falta config_trident_{symbol}.json.")
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}]    👉 Para calibrar este par ejecuta: python optimize_trident.py --symbols {symbol} --months 12")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            event_type="UNOPTIMIZED_BLOCKED",
+                            order_type="SELL",
+                            reason=f"Falta config_trident_{symbol}.json",
+                            magic=MAGIC_NUMBER,
+                            details=audit_details,
+                        )
+                    msg = (
+                        f"⚠️ <b>TRIDENT 415 — Señal SELL en Par NO Optimizado</b>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━━\n"
+                        f"Símbolo: <b>{symbol}</b> (SELL)\n"
+                        f"📍 Entrada teórica: {limit_entry} | SL: {sl} | TP: {tp}\n"
+                        f"🛑 <b>Estado:</b> Orden BLOQUEADA en MT5 (Sin perfil de optimización)\n"
+                        f"💡 <b>Acción sugerida:</b> Si deseas operar este par, optimízalo con:\n"
+                        f"<code>python optimize_trident.py --symbols {symbol} --months 12</code>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━━\n"
+                        f"<i>Tu cuenta está protegida contra parámetros genéricos.</i>"
+                    )
+                    send_telegram(msg, chart)
+                    return
+
+                # Filtro de Correlación Máxima de Divisas
+                has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, "SELL", max_exposure=max_currency_exposure)
+                if has_conflict:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Señal SELL en {symbol} descartada -> {conflict_msg}")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            event_type="CORRELATION_BLOCKED",
+                            reason=conflict_msg,
+                            magic=MAGIC_NUMBER,
+                        )
+                    return
+
                 if execute_trident_order(
                     symbol, "SELL", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace,
                     chart_bytes=chart, macro_trend="BEAR (4H -1)", audit_details=audit_details,
@@ -930,20 +958,6 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_cur
         if sym_state["bars_bull"] < valid_window_5m and sym_state["bull_rej_level"] is not None:
             sym_state["bars_bull"] += 1
             if c5["close"] > c5["open"] and c5["close"] > prev5["high"]:
-                # Filtro de Correlación Máxima de Divisas
-                has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, "BUY", max_exposure=max_currency_exposure)
-                if has_conflict:
-                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Señal BUY en {symbol} descartada -> {conflict_msg}")
-                    if bot_logger:
-                        bot_logger.trade_event(
-                            symbol=symbol,
-                            event_type="CORRELATION_BLOCKED",
-                            reason=conflict_msg,
-                            magic=MAGIC_NUMBER,
-                        )
-                    sym_state["bars_bull"] = 999
-                    return
-
                 limit_entry = c5["high"] - (c5["high"] - c5["low"]) * limit_retrace
                 sl = sym_state["bull_rej_level"] - (atr5 * sl_buffer_atr if not np.isnan(atr5) else 0)
                 risk = max(limit_entry - sl, 1e-5)
@@ -955,6 +969,48 @@ def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_cur
                     f"Trident BUY | 4H Trend:{trend_4h} | Rej15M:{sym_state['bull_rej_level']:.5f} | "
                     f"Break5M:{c5['close']:.5f} > {prev5['high']:.5f} | Retrace:{int(limit_retrace*100)}% | ATR5M:{atr5:.5f}"
                 )
+
+                # Filtro de Seguridad: Solo operar activos con perfil optimizado
+                is_opt = cfg.get("is_optimized", False)
+                if not is_opt and not allow_unoptimized:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] ⚠️ [ORDEN BLOQUEADA - PAR NO OPTIMIZADO] Señal BUY en {symbol}, pero NO se envió orden a MT5 porque falta config_trident_{symbol}.json.")
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}]    👉 Para calibrar este par ejecuta: python optimize_trident.py --symbols {symbol} --months 12")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            event_type="UNOPTIMIZED_BLOCKED",
+                            order_type="BUY",
+                            reason=f"Falta config_trident_{symbol}.json",
+                            magic=MAGIC_NUMBER,
+                            details=audit_details,
+                        )
+                    msg = (
+                        f"⚠️ <b>TRIDENT 415 — Señal BUY en Par NO Optimizado</b>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━━\n"
+                        f"Símbolo: <b>{symbol}</b> (BUY)\n"
+                        f"📍 Entrada teórica: {limit_entry} | SL: {sl} | TP: {tp}\n"
+                        f"🛑 <b>Estado:</b> Orden BLOQUEADA en MT5 (Sin perfil de optimización)\n"
+                        f"💡 <b>Acción sugerida:</b> Si deseas operar este par, optimízalo con:\n"
+                        f"<code>python optimize_trident.py --symbols {symbol} --months 12</code>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━━\n"
+                        f"<i>Tu cuenta está protegida contra parámetros genéricos.</i>"
+                    )
+                    send_telegram(msg, chart)
+                    return
+
+                # Filtro de Correlación Máxima de Divisas
+                has_conflict, conflict_msg = check_currency_correlation_conflict(symbol, "BUY", max_exposure=max_currency_exposure)
+                if has_conflict:
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛡️ [Filtro Correlación] Señal BUY en {symbol} descartada -> {conflict_msg}")
+                    if bot_logger:
+                        bot_logger.trade_event(
+                            symbol=symbol,
+                            event_type="CORRELATION_BLOCKED",
+                            reason=conflict_msg,
+                            magic=MAGIC_NUMBER,
+                        )
+                    return
+
                 if execute_trident_order(
                     symbol, "BUY", limit_entry, sl, tp, rr_ratio=rr_ratio, limit_retrace=limit_retrace,
                     chart_bytes=chart, macro_trend="BULL (4H +1)", audit_details=audit_details,
@@ -973,6 +1029,7 @@ def main():
     parser.add_argument("--no-file-log", action="store_true", help="Desactivar guardado automático de archivo log en disco")
     parser.add_argument("--max-currency-exposure", type=int, default=1, help="Máximo de órdenes/posiciones simultáneas en la misma dirección de una divisa (default 1)")
     parser.add_argument("--no-pre-news-be", action="store_true", help="Desactivar movimiento automático a Break-Even de trades abiertos ante noticias")
+    parser.add_argument("--allow-unoptimized", action="store_true", help="Permitir ejecución de órdenes en pares sin archivo de optimización JSON (desactivado por defecto para protección)")
     args = parser.parse_args()
 
     global bot_logger
@@ -1037,9 +1094,11 @@ def main():
     print(f"Filtro Noticias  : {'Desactivado (--no-news-filter)' if args.no_news_filter else 'Activo (NFP, CPI, FOMC + Spread Dinámico)'}")
     print(f"Filtro Correlac. : Activo (Máx {args.max_currency_exposure} exposición simultánea por divisa/dirección)")
     print(f"Pre-News BE      : {'Desactivado (--no-pre-news-be)' if args.no_pre_news_be else 'Activo (Protege a BE si profit > 0 ante noticias)'}")
+    print(f"Modo Seguridad   : {'⚠️ PERMISIVO (--allow-unoptimized)' if args.allow_unoptimized else '🛡️ ESTRICTO (Solo ejecuta órdenes en pares con config_trident_*.json)'}")
     print("Horario activo   : Forex/Metales/Índices (01:00-05:00 / 06:30-15:00) | Acciones (08:30-15:00 GMT-6)")
     print("--------------------------------------------------")
     print("Perfiles de Configuración Activos:")
+    unoptimized_syms = []
     for sym, cfg in configs.items():
         st = cfg.get("stats") or {}
         wl = watchlist_info.get(sym)
@@ -1047,7 +1106,16 @@ def main():
         if cfg["is_optimized"]:
             print(f"  ✓ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x | WR: {st.get('win_rate', 0)}% | PF: {st.get('profit_factor', 0)} | Net: +{st.get('net_r', 0)}R{wl_str}")
         else:
-            print(f"  ℹ️ {sym:8s} -> R:R 1:{cfg['rr_ratio']:.1f} | 4H Lookback: {cfg['lookback_4h']}v | Zona: {cfg['zone_atr_mult']} ATR | Wick: {cfg['wick_ratio_15m']}x [Estándar]{wl_str}")
+            unoptimized_syms.append(sym)
+            print(f"  ⚠️ {sym:8s} -> [SIN CALIBRAR] Monitoreo activo | Ejecución BLOQUEADA (falta config_trident_{sym}.json){wl_str}")
+
+    if unoptimized_syms and not args.allow_unoptimized:
+        print("\n" + "!" * 75)
+        print(f"🛡️ AVISO DE PROTECCIÓN: {len(unoptimized_syms)} símbolo(s) sin optimizar: {', '.join(unoptimized_syms)}")
+        print("   El bot los monitoreará y te enviará alertas si hay señal, pero NO")
+        print("   enviará órdenes reales a MT5 hasta que los optimices.")
+        print("   Comando para calibrar: python optimize_trident.py --symbols <PAR>")
+        print("!" * 75)
     print("==================================================\n")
 
     cfg_summary = "\n".join([
@@ -1078,7 +1146,7 @@ def main():
             # 3. Monitorear según horario de sesión correspondiente a cada activo o con --force
             for sym in active_symbols:
                 if args.force or in_session(now_sv, sym):
-                    analyze_symbol(sym, state, configs[sym], max_currency_exposure=args.max_currency_exposure)
+                    analyze_symbol(sym, state, configs[sym], max_currency_exposure=args.max_currency_exposure, allow_unoptimized=args.allow_unoptimized)
 
             time.sleep(15)  # Escaneo cada 15 segundos al ritmo de velas de 5 minutos
     except KeyboardInterrupt:

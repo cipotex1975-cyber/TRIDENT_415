@@ -162,6 +162,34 @@ def load_trident_symbol_config(symbol: str) -> dict:
 
     return cfg
 
+BLACKLIST_FILE = "blacklist_trident.json"
+
+
+def load_trident_blacklist(filepath: str = BLACKLIST_FILE) -> Dict[str, dict]:
+    """Carga la lista negra de pares descartados desde blacklist_trident.json."""
+    if not os.path.exists(filepath):
+        return {}
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data.get("blacklist", {})
+    except Exception as e:
+        print(f"[Blacklist Warning] Error al leer {filepath}: {e}")
+        return {}
+
+
+def is_symbol_blacklisted(symbol: str, blacklist: Dict[str, dict]) -> Tuple[bool, Optional[str]]:
+    """Determina si un símbolo está en la lista negra y retorna (es_ignorado, motivo)."""
+    if not blacklist or not symbol:
+        return False, None
+    clean = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+    for b_sym, info in blacklist.items():
+        clean_b = b_sym.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+        if clean == clean_b or clean.startswith(clean_b) or clean_b.startswith(clean):
+            motivo = info.get("motivo") or info.get("reason", "Par en lista negra permanente")
+            return True, motivo
+    return False, None
+
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
@@ -751,6 +779,12 @@ def execute_trident_order(
 
 def analyze_symbol(symbol: str, state: dict, cfg: Optional[dict] = None, max_currency_exposure: int = 1, allow_unoptimized: bool = False):
     """Motor de análisis de 3 marcos temporales (4H -> 15M -> 5M) para MT5 usando configuración por símbolo."""
+    # Filtro de Seguridad Permanente: Blacklist
+    blacklist = load_trident_blacklist()
+    is_bl, bl_reason = is_symbol_blacklisted(symbol, blacklist)
+    if is_bl:
+        return
+
     if cfg is None:
         cfg = DEFAULT_CONFIG
 
@@ -1030,6 +1064,8 @@ def main():
     parser.add_argument("--max-currency-exposure", type=int, default=1, help="Máximo de órdenes/posiciones simultáneas en la misma dirección de una divisa (default 1)")
     parser.add_argument("--no-pre-news-be", action="store_true", help="Desactivar movimiento automático a Break-Even de trades abiertos ante noticias")
     parser.add_argument("--allow-unoptimized", action="store_true", help="Permitir ejecución de órdenes en pares sin archivo de optimización JSON (desactivado por defecto para protección)")
+    parser.add_argument("--blacklist-file", type=str, default="blacklist_trident.json", help="Ruta al archivo JSON de lista negra de pares")
+    parser.add_argument("--ignore-blacklist", action="store_true", help="Desactivar filtrado de pares en lista negra")
     args = parser.parse_args()
 
     global bot_logger
@@ -1085,6 +1121,30 @@ def main():
                 print(f"⚠️ Error al leer {args.watchlist_file}: {e}. Usando lista por defecto.")
         else:
             print(f"ℹ️ Archivo {args.watchlist_file} no existe aún. Usando lista por defecto: {', '.join(active_symbols)}")
+
+    # Filtro de Lista Negra (Blacklist): excluir pares inviables o descartados
+    blacklist = {} if args.ignore_blacklist else load_trident_blacklist(args.blacklist_file)
+    if blacklist:
+        filtered_symbols = []
+        for sym in active_symbols:
+            is_bl, bl_reason = is_symbol_blacklisted(sym, blacklist)
+            if is_bl:
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] 🛑 [BLACKLIST] Símbolo '{sym}' DESCARTADO y omitido de ejecución.")
+                print(f"                   👉 Motivo: {bl_reason}")
+                if bot_logger:
+                    bot_logger.trade_event(
+                        symbol=sym,
+                        event_type="BLACKLIST_EXCLUDED",
+                        reason=bl_reason,
+                        magic=MAGIC_NUMBER,
+                    )
+            else:
+                filtered_symbols.append(sym)
+        active_symbols = filtered_symbols
+
+    if not active_symbols:
+        print("❌ No hay símbolos activos para operar tras aplicar la lista negra. Saliendo.")
+        sys.exit(0)
 
     configs = {sym: load_trident_symbol_config(sym) for sym in active_symbols}
 

@@ -63,6 +63,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 # Archivos de salida
 WATCHLIST_FILE = "watchlist_trident.json"
 SCANNER_STATE_FILE = "scanner_trident_state.json"
+BLACKLIST_FILE = "blacklist_trident.json"
 
 # Universos predefinidos de activos
 UNIVERSE_CONFIG = {
@@ -108,6 +109,32 @@ COMPANY_KEYWORDS = {
     "META": ["META PLATFORMS", "FACEBOOK"],
     "TSLA": ["TESLA"],
 }
+
+
+def load_trident_blacklist(filepath: str = BLACKLIST_FILE) -> Dict[str, dict]:
+    """Carga la lista negra de pares descartados desde blacklist_trident.json."""
+    if not os.path.exists(filepath):
+        return {}
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data.get("blacklist", {})
+    except Exception as e:
+        print(f"[Blacklist Warning] Error al leer {filepath}: {e}")
+        return {}
+
+
+def is_symbol_blacklisted(symbol: str, blacklist: Dict[str, dict]) -> Tuple[bool, Optional[str]]:
+    """Determina si un símbolo está en la lista negra y retorna (es_ignorado, motivo)."""
+    if not blacklist or not symbol:
+        return False, None
+    clean = symbol.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+    for b_sym, info in blacklist.items():
+        clean_b = b_sym.replace("/", "").replace("_", "").replace(".", "").replace("#", "").upper()
+        if clean == clean_b or clean.startswith(clean_b):
+            motivo = info.get("motivo") or info.get("reason", "Par en lista negra permanente")
+            return True, motivo
+    return False, None
 
 
 def send_telegram_msg(msg: str) -> bool:
@@ -555,14 +582,29 @@ def run_weekly_scan(
     target_cats = categories if categories else list(UNIVERSE_CONFIG.keys())
     results: List[dict] = []
 
+    # Cargar lista negra de activos ignorados
+    blacklist = load_trident_blacklist()
+    if blacklist:
+        print(f"🛑 Blacklist activa: {len(blacklist)} activo(s) ignorados ({', '.join(blacklist.keys())})")
+
     for cat in target_cats:
         symbols_list = UNIVERSE_CONFIG.get(cat, [])
         print(f"\n🔍 Escaneando categoría [{cat}] ({len(symbols_list)} activos)...")
 
         for sym in symbols_list:
+            is_bl, bl_reason = is_symbol_blacklisted(sym, blacklist)
+            if is_bl:
+                print(f"  🛑 {sym:10s} -> OMITIDO por Blacklist: {bl_reason}")
+                continue
+
             broker_sym = find_broker_symbol(sym, raw_symbols_list)
             if not broker_sym:
                 print(f"  ⚠️ {sym:10s} -> No encontrado en el broker (omitido)")
+                continue
+
+            is_bl_br, bl_reason_br = is_symbol_blacklisted(broker_sym, blacklist)
+            if is_bl_br:
+                print(f"  🛑 {broker_sym:10s} -> OMITIDO por Blacklist: {bl_reason_br}")
                 continue
 
             df4h = get_4h_dataframe(broker_sym, n_bars=350)

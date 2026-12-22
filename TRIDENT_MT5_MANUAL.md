@@ -189,3 +189,32 @@ python optimize_trident.py --symbols USDCAD --months 12 --workers 4
 ```powershell
 python optimize_trident.py --symbols USDCAD NZDUSD --months 12 --quick
 ```
+
+---
+
+## 11. Lista Negra de Pares Inviables (`blacklist_trident.json`)
+
+Cuando un par o activo es evaluado cuantitativamente y resulta inviable (por baja frecuencia de setups, ruido de estructura, correlaciones erráticas o falsas rupturas), se registra en **`blacklist_trident.json`** para descartarlo permanentemente de la operativa.
+
+### Ejemplo de Configuración:
+```json
+{
+  "_comentario": "Lista negra de símbolos descartados para TRIDENT 415.",
+  "updated_at": "2026-12-22T11:20:00Z",
+  "blacklist": {
+    "USDCAD": {
+      "status": "PERMANENT_IGNORE",
+      "date_added": "2026-12-22",
+      "motivo": "Frecuencia operativa nula e inviabilidad estadística en optimización cuantitativa de 12 meses. De 1,620 combinaciones paramétricas exhaustivas evaluadas, únicamente generó 1 solo trade (0.08 trades/mes). El par presenta excesivo ruido estructural intradía, consolidaciones erráticas influenciadas por correlaciones petroleras (WTI) y rupturas sin retroceso limpio a zonas 4H/15M."
+    }
+  }
+}
+```
+
+### Comportamiento Automático:
+1. **En el Escáner Semanal (`scan_trident_weekly.py`):**
+   - Detecta el par en la lista negra y lo omite del análisis de zonas 4H.
+   - No lo incluye en `watchlist_trident.json` ni envía alertas de ese activo a Telegram.
+2. **En el Bot de Ejecución en Vivo (`bot_trident_mt5.py`):**
+   - Al iniciar, filtra los activos activos y elimina cualquier par en lista negra, imprimiendo en consola y bitácora el motivo exacto por el cual fue ignorado.
+   - En caso de requerir saltar la lista negra de forma temporal, se puede usar la bandera `--ignore-blacklist`.

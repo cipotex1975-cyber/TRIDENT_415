@@ -1,0 +1,11 @@
+{
+  "_comentario": "Este archivo contiene la lista negra (Blacklist) de símbolos/pares descartados para la estrategia TRIDENT 415. Cualquier par listado aquí es ignorado automáticamente tanto por el escáner semanal (scan_trident_weekly.py) como por el bot de ejecución en vivo (bot_trident_mt5.py).",
+  "updated_at": "2026-12-22T11:20:00Z",
+  "blacklist": {
+    "USDCAD": {
+      "status": "PERMANENT_IGNORE",
+      "date_added": "2026-12-22",
+      "motivo": "Frecuencia operativa nula e inviabilidad estadística en optimización cuantitativa de 12 meses. De 1,620 combinaciones paramétricas exhaustivas evaluadas, únicamente generó 1 solo trade (0.08 trades/mes). El par presenta excesivo ruido estructural intradía, consolidaciones erráticas influenciadas por correlaciones petroleras (WTI) y rupturas sin retroceso limpio a zonas 4H/15M."
+    }
+  }
+}

@@ -132,6 +132,8 @@ def load_trident_symbol_config(symbol: str) -> dict:
         candidates.extend(["config_trident_DEU40.json", "config_trident_GER40.json"])
     if any(k in sym_clean for k in ["GOLD", "XAU"]):
         candidates.extend(["config_trident_GOLD.json", "config_trident_XAUUSD.json"])
+    if any(k in sym_clean for k in ["SILVER", "XAG"]):
+        candidates.extend(["config_trident_SILVER.json", "config_trident_XAGUSD.json"])
 
     cfg = dict(DEFAULT_CONFIG)
     cfg["symbol"] = symbol

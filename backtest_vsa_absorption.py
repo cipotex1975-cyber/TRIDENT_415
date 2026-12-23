@@ -145,6 +145,12 @@ def load_historical_1m(symbol: str, csv_path: Optional[str] = None, max_bars: in
 
     print(f"[Datos] Cargando 1M desde: {target_path} ...")
     df = pd.read_csv(target_path)
+    if df.empty:
+        raise ValueError(
+            f"El archivo '{target_path}' está vacío (0 velas registradas).\n"
+            f"Asegúrate de descargar los datos de {symbol} con:\n"
+            f"  python download_dukascopy.py --symbol {symbol} --years 2"
+        )
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.sort_values("datetime").reset_index(drop=True)
 

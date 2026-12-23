@@ -55,8 +55,19 @@ SYMBOL_MAP = {
     "NZDUSD": "NZD-USD",
     "USDCHF": "USD-CHF",
     "USDCAD": "USD-CAD",
+    "EURGBP": "EUR-GBP",
     "GBPJPY": "GBP-JPY",
     "EURJPY": "EUR-JPY",
+    "EURCHF": "EUR-CHF",
+    "EURCAD": "EUR-CAD",
+    "EURAUD": "EUR-AUD",
+    "EURNZD": "EUR-NZD",
+    "GBPAUD": "GBP-AUD",
+    "GBPCAD": "GBP-CAD",
+    "GBPCHF": "GBP-CHF",
+    "AUDNZD": "AUD-NZD",
+    "AUDCAD": "AUD-CAD",
+    "AUDJPY": "AUD-JPY",
     # Crypto
     "BTCUSD": "BTC-USD",
     "BTC": "BTC-USD",
@@ -136,7 +147,13 @@ def download_historical_data(
     output_file: str
 ):
     clean_sym = symbol.replace("/", "").replace(".", "").replace("-", "").upper()
-    instrument_code = SYMBOL_MAP.get(clean_sym, symbol)
+    if clean_sym in SYMBOL_MAP:
+        instrument_code = SYMBOL_MAP[clean_sym]
+    elif len(clean_sym) == 6 and clean_sym.isalpha():
+        # Formato estándar Forex Dukascopy: EUR-GBP, USD-CAD, etc.
+        instrument_code = f"{clean_sym[:3]}-{clean_sym[3:]}"
+    else:
+        instrument_code = symbol
 
     print("=" * 65)
     print("   DESCARGADOR DUKASCOPY — HISTORIAL INSTITUCIONAL 1M")

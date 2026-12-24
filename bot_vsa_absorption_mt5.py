@@ -258,6 +258,24 @@ def load_vsa_config(symbol: str) -> Dict[str, Any]:
     }
 
 
+def get_min_sl_distance(symbol: str, point: float) -> float:
+    """
+    Retorna la distancia mínima de Stop Loss institucional para evitar que el spread
+    o el micro-ruido toquen prematuramente la posición:
+      - Forex: Mínimo 3.5 pips (35 points en 5 dígitos, ej: 0.00035 o 0.035 en JPY)
+      - Metales (GOLD): Mínimo $1.50 (15 pips)
+      - Índices (USNDAQ100, DEU40): Mínimo 8.0 puntos
+    """
+    cat = get_market_category(symbol)
+    if cat == "forex":
+        return max(35.0 * point, 0.00035 if point < 0.001 else 0.035)
+    elif cat == "metals":
+        return max(1.50, 150.0 * point)
+    elif cat == "us_indices":
+        return max(8.0, 80.0 * point)
+    return max(35.0 * point, 0.00035)
+
+
 def fetch_rates_dataframe(symbol: str, timeframe, count: int) -> Optional[pd.DataFrame]:
     """Obtiene velas históricas de MT5 y las devuelve en DataFrame de pandas."""
     rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, count)
@@ -317,10 +335,11 @@ class VSAAbsorptionBot:
     Controlador institucional de la estrategia VSA-Absorption 151 para MT5 con alertas gráficas.
     """
 
-    def __init__(self, symbols: List[str], risk_pct: float = 0.01, dry_run: bool = False):
+    def __init__(self, symbols: List[str], risk_pct: float = 0.01, dry_run: bool = False, allow_holidays: bool = False):
         self.symbols = symbols
         self.risk_pct = risk_pct
         self.dry_run = dry_run
+        self.allow_holidays = allow_holidays
         self.configs: Dict[str, Dict[str, Any]] = {}
         self.active_absorptions: Dict[str, Optional[Dict[str, Any]]] = {s: None for s in symbols}
         self.last_candle_times_1m: Dict[str, Optional[datetime]] = {s: None for s in symbols}
@@ -541,8 +560,8 @@ class VSAAbsorptionBot:
             self.active_absorptions[symbol] = None
             return
 
-        # 2. Filtro de Noticias de Alto Impacto
-        active_news, desc_news = self.calendar.is_news_blackout(symbol)
+        # 2. Filtro de Noticias de Alto Impacto y Festivos de Fin de Año
+        active_news, desc_news = self.calendar.is_news_blackout(symbol, allow_holidays=self.allow_holidays)
         if active_news:
             self.active_absorptions[symbol] = None
             return
@@ -689,62 +708,113 @@ class VSAAbsorptionBot:
             rr_ratio = cfg.get("rr_ratio", 1.3)
             entry_mode = cfg.get("entry_mode", "limit").lower()
 
+            point_val = sym_info.point if sym_info else 0.00001
+            pip_div = point_val * 10 if point_val < 0.1 else 1.0
+            min_sl_dist = get_min_sl_distance(symbol, point_val)
+            spread_price = curr_s * point_val
+
             if active_abs["type"] == "BUY":
                 # Micro-CHoCH alcista: cerrar por encima del swing high en 1M
                 recent_swing_h = df_1m["high"].iloc[-lookback_choch-2 : -2].max()
                 if c1 > recent_swing_h and c1 > o1:
-                    sl_price = active_abs["extreme_wick"] - (0.25 * atr_1m)
-                    sl_dist = c1 - sl_price
+                    raw_sl = active_abs["extreme_wick"] - (0.25 * atr_1m)
+
+                    if entry_mode == "market":
+                        entry_p = c1
+                    else:  # LIMIT
+                        entry_p = active_abs["extreme_wick"] + (c1 - active_abs["extreme_wick"]) * 0.50
+
+                    sl_price = raw_sl
+                    sl_dist = entry_p - sl_price
+
+                    # 1. Aplicar buffer de Stop Loss mínimo seguro
+                    if sl_dist < min_sl_dist:
+                        old_pips = sl_dist / pip_div
+                        new_pips = min_sl_dist / pip_div
+                        sl_dist = min_sl_dist
+                        sl_price = entry_p - min_sl_dist
+                        bot_logger.info(
+                            f"🛡️ [{symbol}] Stop Loss BUY ajustado al mínimo de seguridad: "
+                            f"{old_pips:.1f} -> {new_pips:.1f} pips (protección anti-spread)"
+                        )
+
+                    # 2. Filtro Institucional: El spread no debe superar el 25% de la distancia del SL
                     if sl_dist > 0:
+                        spread_ratio = spread_price / sl_dist
+                        if spread_ratio > 0.25:
+                            bot_logger.warning(
+                                f"🛡️ [{symbol}] BUY DESCARTADA por spread excesivo: Spread ({spread_price / pip_div:.1f} pips) "
+                                f"representa el {spread_ratio * 100:.1f}% del SL ({sl_dist / pip_div:.1f} pips). "
+                                f"Límite máximo institucional: 25.0%."
+                            )
+                            self.active_absorptions[symbol] = None
+                            return
+
+                        tp_price = entry_p + (sl_dist * rr_ratio)
                         reason = (
                             f"Absorción 5M RVol {active_abs['rvol_5m']:.1f}x en Soporte {active_abs['sr_level']:.5f} + "
                             f"Micro-CHoCH 1M ({c1:.5f} > {recent_swing_h:.5f})"
                         )
+                        chart_png = generate_vsa_chart(
+                            df_1m, symbol, "BUY", entry_p, sl_price, tp_price,
+                            active_abs["sr_level"], active_abs["sr_type"], active_abs["rvol_5m"], entry_mode
+                        )
                         if entry_mode == "market":
-                            tp_price = c1 + (sl_dist * rr_ratio)
-                            chart_png = generate_vsa_chart(
-                                df_1m, symbol, "BUY", c1, sl_price, tp_price,
-                                active_abs["sr_level"], active_abs["sr_type"], active_abs["rvol_5m"], "market"
-                            )
-                            self.execute_market_order(symbol, "BUY", c1, sl_price, tp_price, reason, chart_png)
+                            self.execute_market_order(symbol, "BUY", entry_p, sl_price, tp_price, reason, chart_png)
                         else:  # LIMIT
-                            limit_entry = active_abs["extreme_wick"] + (c1 - active_abs["extreme_wick"]) * 0.50
-                            eff_sl_dist = limit_entry - sl_price
-                            tp_price = limit_entry + (eff_sl_dist * rr_ratio)
-                            chart_png = generate_vsa_chart(
-                                df_1m, symbol, "BUY", limit_entry, sl_price, tp_price,
-                                active_abs["sr_level"], active_abs["sr_type"], active_abs["rvol_5m"], "limit"
-                            )
-                            self.place_limit_order(symbol, "BUY", limit_entry, sl_price, tp_price, reason, chart_png)
+                            self.place_limit_order(symbol, "BUY", entry_p, sl_price, tp_price, reason, chart_png)
                         self.active_absorptions[symbol] = None
 
             elif active_abs["type"] == "SELL":
                 # Micro-CHoCH bajista: cerrar por debajo del swing low en 1M
                 recent_swing_l = df_1m["low"].iloc[-lookback_choch-2 : -2].min()
                 if c1 < recent_swing_l and c1 < o1:
-                    sl_price = active_abs["extreme_wick"] + (0.25 * atr_1m)
-                    sl_dist = sl_price - c1
+                    raw_sl = active_abs["extreme_wick"] + (0.25 * atr_1m)
+
+                    if entry_mode == "market":
+                        entry_p = c1
+                    else:  # LIMIT
+                        entry_p = active_abs["extreme_wick"] - (active_abs["extreme_wick"] - c1) * 0.50
+
+                    sl_price = raw_sl
+                    sl_dist = sl_price - entry_p
+
+                    # 1. Aplicar buffer de Stop Loss mínimo seguro
+                    if sl_dist < min_sl_dist:
+                        old_pips = sl_dist / pip_div
+                        new_pips = min_sl_dist / pip_div
+                        sl_dist = min_sl_dist
+                        sl_price = entry_p + min_sl_dist
+                        bot_logger.info(
+                            f"🛡️ [{symbol}] Stop Loss SELL ajustado al mínimo de seguridad: "
+                            f"{old_pips:.1f} -> {new_pips:.1f} pips (protección anti-spread)"
+                        )
+
+                    # 2. Filtro Institucional: El spread no debe superar el 25% de la distancia del SL
                     if sl_dist > 0:
+                        spread_ratio = spread_price / sl_dist
+                        if spread_ratio > 0.25:
+                            bot_logger.warning(
+                                f"🛡️ [{symbol}] SELL DESCARTADA por spread excesivo: Spread ({spread_price / pip_div:.1f} pips) "
+                                f"representa el {spread_ratio * 100:.1f}% del SL ({sl_dist / pip_div:.1f} pips). "
+                                f"Límite máximo institucional: 25.0%."
+                            )
+                            self.active_absorptions[symbol] = None
+                            return
+
+                        tp_price = entry_p - (sl_dist * rr_ratio)
                         reason = (
                             f"Absorción 5M RVol {active_abs['rvol_5m']:.1f}x en Resistencia {active_abs['sr_level']:.5f} + "
                             f"Micro-CHoCH 1M ({c1:.5f} < {recent_swing_l:.5f})"
                         )
+                        chart_png = generate_vsa_chart(
+                            df_1m, symbol, "SELL", entry_p, sl_price, tp_price,
+                            active_abs["sr_level"], active_abs["sr_type"], active_abs["rvol_5m"], entry_mode
+                        )
                         if entry_mode == "market":
-                            tp_price = c1 - (sl_dist * rr_ratio)
-                            chart_png = generate_vsa_chart(
-                                df_1m, symbol, "SELL", c1, sl_price, tp_price,
-                                active_abs["sr_level"], active_abs["sr_type"], active_abs["rvol_5m"], "market"
-                            )
-                            self.execute_market_order(symbol, "SELL", c1, sl_price, tp_price, reason, chart_png)
+                            self.execute_market_order(symbol, "SELL", entry_p, sl_price, tp_price, reason, chart_png)
                         else:  # LIMIT
-                            limit_entry = active_abs["extreme_wick"] - (active_abs["extreme_wick"] - c1) * 0.50
-                            eff_sl_dist = sl_price - limit_entry
-                            tp_price = limit_entry - (eff_sl_dist * rr_ratio)
-                            chart_png = generate_vsa_chart(
-                                df_1m, symbol, "SELL", limit_entry, sl_price, tp_price,
-                                active_abs["sr_level"], active_abs["sr_type"], active_abs["rvol_5m"], "limit"
-                            )
-                            self.place_limit_order(symbol, "SELL", limit_entry, sl_price, tp_price, reason, chart_png)
+                            self.place_limit_order(symbol, "SELL", entry_p, sl_price, tp_price, reason, chart_png)
                         self.active_absorptions[symbol] = None
 
 
@@ -753,6 +823,7 @@ def main():
     parser.add_argument("--symbols", nargs="+", default=["USNDAQ100", "GOLD", "EURUSD"], help="Símbolos separados por coma o por espacio")
     parser.add_argument("--risk", type=float, default=0.01, help="Riesgo fraccional por trade (default: 0.01 = 1%)")
     parser.add_argument("--dry-run", action="store_true", help="Modo simulación sin órdenes reales")
+    parser.add_argument("--allow-holidays", action="store_true", help="Permite operar durante festivos de fin de año (23 Dic - 02 Ene)")
     args = parser.parse_args()
 
     # Procesar símbolos tanto si vienen separados por espacio (--symbols A B C) como por coma (--symbols A,B,C)
@@ -795,7 +866,7 @@ def main():
     bot_logger.info(f"Alertas Gráficas : {'Activas (Matplotlib)' if HAS_MATPLOTLIB else 'Desactivadas (Matplotlib ausente)'}")
     bot_logger.info("=================================================================")
 
-    bot = VSAAbsorptionBot(symbols=symbols_list, risk_pct=args.risk, dry_run=args.dry_run)
+    bot = VSAAbsorptionBot(symbols=symbols_list, risk_pct=args.risk, dry_run=args.dry_run, allow_holidays=args.allow_holidays)
 
     try:
         while True:

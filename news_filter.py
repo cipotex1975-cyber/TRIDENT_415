@@ -204,11 +204,16 @@ class EconomicCalendar:
             if dtime(12, 45) <= t <= dtime(14, 15):
                 return True, "Bloqueo Estructural: Declaración FOMC / Conferencia FED"
 
+        # 5. Festivos de Fin de Año / Cierre Institucional Bancario (23 Dic - 02 Ene)
+        # En esta ventana la liquidez interbancaria es residual ("thin market") y los spreads se ensanchan artificialmente.
+        if (dt_gmt6.month == 12 and dt_gmt6.day >= 23) or (dt_gmt6.month == 1 and dt_gmt6.day <= 2):
+            return True, "Bloqueo Estructural: Festivos de Fin de Año (23 Dic - 02 Ene: Mesas bancarias cerradas, baja liquidez y spreads artificiales)"
+
         return False, None
 
-    def is_news_blackout(self, symbol: str, current_time: Optional[datetime] = None) -> Tuple[bool, Optional[str]]:
+    def is_news_blackout(self, symbol: str, current_time: Optional[datetime] = None, allow_holidays: bool = False) -> Tuple[bool, Optional[str]]:
         """
-        Verifica tanto las reglas estructurales (NFP, CPI) como el feed del calendario.
+        Verifica tanto las reglas estructurales (NFP, CPI, Festivos) como el feed del calendario.
         """
         if current_time is None:
             dt_gmt6 = datetime.now(EL_SALVADOR_TZ)
@@ -221,7 +226,10 @@ class EconomicCalendar:
         # Primero: chequeo estructural infalible
         struct_blackout, struct_reason = self.check_structural_blackout(symbol, dt_gmt6)
         if struct_blackout:
-            return True, struct_reason
+            if allow_holidays and "Festivos de Fin de Año" in (struct_reason or ""):
+                pass  # Omitir si se ha forzado permitir festivos
+            else:
+                return True, struct_reason
 
         # Segundo: verificación contra los eventos cargados en caché del calendario
         if self.events:
@@ -253,9 +261,9 @@ class EconomicCalendar:
 
         return False, None
 
-    def is_news_blocked(self, symbol: str, current_time: Optional[datetime] = None) -> Tuple[bool, Optional[str]]:
+    def is_news_blocked(self, symbol: str, current_time: Optional[datetime] = None, allow_holidays: bool = False) -> Tuple[bool, Optional[str]]:
         """Alias de compatibilidad para is_news_blackout."""
-        return self.is_news_blackout(symbol, current_time)
+        return self.is_news_blackout(symbol, current_time, allow_holidays)
 
 
 def is_spread_acceptable(symbol: str, current_spread: Optional[int] = None, custom_max: Optional[int] = None) -> Tuple[bool, int, int]:

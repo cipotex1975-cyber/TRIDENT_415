@@ -24,7 +24,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_vsa_absorption_mt5.py --symbols USNDAQ100,GOLD,EURUSD
+%PY_CMD% .\bot_vsa_absorption_mt5.py --symbols USNDAQ100,GOLD,EURUSD,GBPUSD,AUDUSD,EURGBP
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

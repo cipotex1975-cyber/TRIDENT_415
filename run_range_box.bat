@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 title BOT INSTITUCIONAL RANGE-BOX 115 - MT5 [EURGBP DEU40 USDCAD AUDNZD]
 color 0E
 echo ============================================================

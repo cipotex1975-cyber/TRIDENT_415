@@ -215,8 +215,8 @@ class BotRangeBoxMT5:
         self.symbols = symbols
         self.risk_pct = risk_pct
         self.dry_run = dry_run
-        self.logger = BotLogger(bot_name="range_box_115", console_output=True)
-        self.news_calendar = EconomicCalendar(impact_filter=["HIGH"], blackout_minutes=30)
+        self.logger = BotLogger(bot_name="range_box_115", enable_tee=True)
+        self.news_calendar = EconomicCalendar(buffer_before_minutes=30, buffer_after_minutes=30)
         self.telegram_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self.telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
@@ -352,7 +352,8 @@ class BotRangeBoxMT5:
             return
 
         # Filtro de Noticias
-        if self.news_calendar.is_news_blocked(symbol):
+        news_blocked, news_reason = self.news_calendar.is_news_blocked(symbol, now)
+        if news_blocked:
             return
 
         # Obtener velas de 1H (120 barras para pivotes fractales)

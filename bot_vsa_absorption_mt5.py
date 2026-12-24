@@ -14,10 +14,12 @@ Metodología Cuantitativa Wyckoff (Effort vs. Result):
 """
 
 import argparse
+import html
 import io
 import json
 import math
 import os
+import re
 import sys
 import time
 from datetime import datetime, time as dtime, timedelta, timezone
@@ -66,27 +68,46 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 
 def send_telegram(msg: str, chart_bytes: Optional[bytes] = None):
-    """Envía notificación a Telegram con texto y gráfico PNG opcional adjunto."""
+    """Envía notificación a Telegram con texto y gráfico PNG opcional adjunto, con fallback a texto plano si falla HTML."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
     try:
         if chart_bytes:
             url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
-            requests.post(
+            r = requests.post(
                 url,
                 data={"chat_id": TELEGRAM_CHAT_ID, "caption": msg, "parse_mode": "HTML"},
                 files={"photo": ("vsa_chart.png", chart_bytes, "image/png")},
                 timeout=12,
             )
+            if r.status_code != 200:
+                if bot_logger:
+                    bot_logger.warning(f"[Telegram] Falló envío HTML ({r.status_code}: {r.text}). Reintentando en texto plano...")
+                clean_msg = html.unescape(re.sub(r"<[^>]+>", "", msg))
+                r2 = requests.post(
+                    url,
+                    data={"chat_id": TELEGRAM_CHAT_ID, "caption": clean_msg},
+                    files={"photo": ("vsa_chart.png", chart_bytes, "image/png")},
+                    timeout=12,
+                )
+                if r2.status_code != 200 and bot_logger:
+                    bot_logger.error(f"[Telegram Error Retry] {r2.status_code}: {r2.text}")
         else:
             url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
             payload = {"chat_id": TELEGRAM_CHAT_ID, "text": msg, "parse_mode": "HTML"}
-            requests.post(url, json=payload, timeout=8)
+            r = requests.post(url, json=payload, timeout=8)
+            if r.status_code != 200:
+                if bot_logger:
+                    bot_logger.warning(f"[Telegram] Falló envío HTML ({r.status_code}: {r.text}). Reintentando en texto plano...")
+                clean_msg = html.unescape(re.sub(r"<[^>]+>", "", msg))
+                r2 = requests.post(url, json={"chat_id": TELEGRAM_CHAT_ID, "text": clean_msg}, timeout=8)
+                if r2.status_code != 200 and bot_logger:
+                    bot_logger.error(f"[Telegram Error Retry] {r2.status_code}: {r2.text}")
     except Exception as e:
         if bot_logger:
-            bot_logger.error(f"[Telegram Error] {e}")
+            bot_logger.error(f"[Telegram Exception] {e}")
         else:
-            print(f"[Telegram Error] {e}")
+            print(f"[Telegram Exception] {e}")
 
 
 def generate_vsa_chart(
@@ -453,6 +474,7 @@ class VSAAbsorptionBot:
             f"SL: {sl_price:.5f} | TP: {tp_price:.5f} | Razón: {reason}"
         )
 
+        safe_reason = html.escape(reason)
         telegram_msg = (
             f"🏛️ <b>VSA-ABSORPTION 151 — ORDEN A MERCADO</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -461,9 +483,9 @@ class VSAAbsorptionBot:
             f"📍 <b>Precio Ejecución:</b> {entry_price:.5f}\n"
             f"🛑 <b>Stop Loss:</b> {sl_price:.5f}\n"
             f"🏆 <b>Take Profit:</b> {tp_price:.5f} (R:R 1:{self.configs[symbol].get('rr_ratio', 1.3)})\n"
-            f"📋 <b>Detalle:</b> {reason}\n"
+            f"📋 <b>Detalle:</b> {safe_reason}\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Wyckoff Effort vs. Result | 1H S/R -> 5M Absorción -> 1M Micro-CHoCH</i>"
+            f"<i>Wyckoff Effort vs. Result | 1H S/R → 5M Absorción → 1M Micro-CHoCH</i>"
         )
 
         if self.dry_run:
@@ -511,6 +533,7 @@ class VSAAbsorptionBot:
             f"SL: {sl_price:.5f} | TP: {tp_price:.5f} | Razón: {reason}"
         )
 
+        safe_reason = html.escape(reason)
         telegram_msg = (
             f"⏳ <b>VSA-ABSORPTION 151 — ORDEN LÍMITE</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -520,9 +543,9 @@ class VSAAbsorptionBot:
             f"🛑 <b>Stop Loss:</b> {sl_price:.5f}\n"
             f"🏆 <b>Take Profit:</b> {tp_price:.5f} (R:R 1:{self.configs[symbol].get('rr_ratio', 1.3)})\n"
             f"⏱️ <b>Vigencia:</b> {self.configs[symbol].get('max_pending_wait_m1', 8)} velas M1 (auto-cancela si expira o toca TP)\n"
-            f"📋 <b>Detalle:</b> {reason}\n"
+            f"📋 <b>Detalle:</b> {safe_reason}\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Wyckoff Effort vs. Result | 1H S/R -> 5M Absorción -> 1M Retest</i>"
+            f"<i>Wyckoff Effort vs. Result | 1H S/R → 5M Absorción → 1M Retest</i>"
         )
 
         if self.dry_run:
@@ -864,7 +887,19 @@ def main():
     bot_logger.info(f"Riesgo por trade : {args.risk * 100:.1f}%")
     bot_logger.info(f"Dry-Run          : {'Sí (Simulación)' if args.dry_run else 'No (Órdenes reales)'}")
     bot_logger.info(f"Alertas Gráficas : {'Activas (Matplotlib)' if HAS_MATPLOTLIB else 'Desactivadas (Matplotlib ausente)'}")
+    has_tg = bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)
+    bot_logger.info(f"Alertas Telegram : {'Activas (Chat: ' + TELEGRAM_CHAT_ID[:4] + '***)' if has_tg else 'DESACTIVADAS (Faltan variables TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID)'}")
     bot_logger.info("=================================================================")
+
+    if has_tg:
+        send_telegram(
+            f"🚀 <b>BOT VSA-ABSORPTION 151 INICIADO</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"Símbolos: <b>{', '.join(symbols_list)}</b>\n"
+            f"Modo: <b>{'Simulación (Dry-Run)' if args.dry_run else 'Real MT5'}</b>\n"
+            f"Riesgo: <b>{args.risk * 100:.1f}%</b> por operación\n"
+            f"Horario: Londres (01:00-05:00) y NY (06:30-13:00) GMT-6"
+        )
 
     bot = VSAAbsorptionBot(symbols=symbols_list, risk_pct=args.risk, dry_run=args.dry_run, allow_holidays=args.allow_holidays)
 

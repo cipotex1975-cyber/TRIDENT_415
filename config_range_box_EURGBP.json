@@ -1,0 +1,22 @@
+{
+  "symbol": "EURGBP",
+  "min_range_atr_1h": 1.5,
+  "max_adx_1h": 20.0,
+  "zone_tolerance_atr": 0.3,
+  "min_separation_bars_1h": 8,
+  "wick_ratio_min_15m": 0.35,
+  "sl_buffer_atr_1h": 0.4,
+  "tp1_ratio": 0.5,
+  "tp2_full": true,
+  "risk_pct": 0.01,
+  "cooldown_minutes": 180,
+  "stats": {
+    "win_rate": 50.0,
+    "profit_factor": 99.0,
+    "net_r": 0.8,
+    "trades": 2,
+    "max_drawdown_pct": 0.0,
+    "trades_per_month": 0.52
+  },
+  "optimized_at": "2026-12-23 20:02:58"
+}

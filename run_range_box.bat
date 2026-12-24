@@ -24,7 +24,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_range_box_mt5.py --symbols EURGBP,DEU40,USDCAD,AUDNZD
+%PY_CMD% .\bot_range_box_mt5.py --symbols EURGBP,USDCAD
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

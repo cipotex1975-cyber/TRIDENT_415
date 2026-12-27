@@ -24,7 +24,7 @@ if %ERRORLEVEL% EQU 0 (
     )
 )
 
-%PY_CMD% .\bot_judas_mt5.py --symbols EURUSD AUDUSD USDCAD
+%PY_CMD% .\bot_judas_mt5.py --symbols EURUSD AUDUSD USDCAD GOLD
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

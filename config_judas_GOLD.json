@@ -1,0 +1,29 @@
+{
+    "symbol": "GOLD",
+    "clean_symbol": "GOLD",
+    "strategy": "JUDAS_SWING_FRANKFURT_LONDON",
+    "updated_at": "2026-12-27T17:39:36.776086",
+    "parameters": {
+        "rr_ratio": 2.5,
+        "target_mode": "rr",
+        "min_sweep_atr": 0.8,
+        "max_sweep_atr": 1.2,
+        "sl_atr_mult": 0.5,
+        "entry_mode": "retest",
+        "max_wait_retest": 5,
+        "max_asia_range_mult": 1.5,
+        "session_hours_gmt6": {
+            "asia_range": "18:00 - 01:00",
+            "judas_window": "01:00 - 03:30",
+            "pre_ny_close": "06:00"
+        }
+    },
+    "performance": {
+        "trades": 341,
+        "win_rate": 42.81524926686217,
+        "profit_factor": 1.4680889870877984,
+        "return_pct": 115.87435694866109,
+        "max_drawdown": 8.77717824682561,
+        "score": 49.08828672170365
+    }
+}

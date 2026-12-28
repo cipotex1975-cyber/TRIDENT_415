@@ -130,10 +130,10 @@ def load_and_clean_data(csv_path: str, max_bars: Optional[int] = None) -> pd.Dat
 # ==================================================================================================
 def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Genera un conjunto robusto de features matemáticas no lineales diseñadas
+    Genera un conjunto robusto de features matemáticas no lineales multi-timeframe
     específicamente para la microestructura y volatilidad de XAUUSD.
     """
-    print("[Features] Calculando indicadores microestructurales y de momentum...")
+    print("[Features] Calculando indicadores microestructurales y de momentum multi-TF...")
     data = df.copy()
 
     c = data["close"]
@@ -142,7 +142,7 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     o = data["open"]
     v = data["volume"]
 
-    # 1. Rango y Anatomía de Vela (Normalizados)
+    # 1. Rango y Anatomía de Vela 1M (Normalizados)
     candle_range = (h - l).replace(0, 0.0001)
     body_size = (c - o).abs()
     data["feat_body_ratio"] = body_size / candle_range
@@ -158,8 +158,7 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     data["feat_volatility_ratio"] = data["atr_14"] / (data["atr_50"].replace(0, np.nan))  # Expansión vs Contracción
 
     # 3. Retornos Logarítmicos Multi-Período (Momentum de Impulso)
-    log_ret = np.log(c / c.shift(1))
-    data["feat_ret_1m"] = log_ret
+    data["feat_ret_1m"] = np.log(c / c.shift(1))
     data["feat_ret_3m"] = np.log(c / c.shift(3))
     data["feat_ret_5m"] = np.log(c / c.shift(5))
     data["feat_ret_15m"] = np.log(c / c.shift(15))
@@ -189,19 +188,27 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     # 6. Dinámica de Volumen y Order Flow Proxy
     vol_ma20 = v.rolling(20).mean().replace(0, 1.0)
     data["feat_rvol"] = v / vol_ma20  # Volumen Relativo
-    # Proxy de Delta de Volumen (Imbalance de Mechas)
     buyer_pressure = (c - l) / candle_range
     seller_pressure = (h - c) / candle_range
     data["feat_orderflow_imbalance"] = (buyer_pressure - seller_pressure) * data["feat_rvol"]
 
-    # 7. Codificación Cíclica Horaria (Captura de Sesiones Londres/NY)
-    minute_of_day = data["datetime"].dt.hour * 60 + data["datetime"].dt.minute
+    # 7. Contexto Multi-Timeframe Sintético (5M y 15M)
+    ema_5m_50 = c.ewm(span=250, adjust=False).mean()   # Proxy de EMA50 en 5M (50*5 = 250 barras 1M)
+    ema_15m_50 = c.ewm(span=750, adjust=False).mean()  # Proxy de EMA50 en 15M (50*15 = 750 barras 1M)
+    data["feat_mtf_dist_ema5m"] = (c - ema_5m_50) / atr_safe
+    data["feat_mtf_dist_ema15m"] = (c - ema_15m_50) / atr_safe
+
+    # 8. Codificación Cíclica Horaria y Filtro de Sesión (Londres / Nueva York)
+    hours = data["datetime"].dt.hour
+    minute_of_day = hours * 60 + data["datetime"].dt.minute
     data["feat_sin_time"] = np.sin(2 * np.pi * minute_of_day / 1440.0)
     data["feat_cos_time"] = np.cos(2 * np.pi * minute_of_day / 1440.0)
+    # Variable binaria de sesión activa de liquidez (07:00 a 20:00 UTC)
+    data["feat_is_active_session"] = ((hours >= 7) & (hours < 20)).astype(float)
 
     # Identificar nombres de features
     feature_cols = [col for col in data.columns if col.startswith("feat_")]
-    print(f"[Features] ✓ {len(feature_cols)} variables predictivas generadas.")
+    print(f"[Features] ✓ {len(feature_cols)} variables predictivas multi-TF generadas.")
     return data
 
 
@@ -389,33 +396,58 @@ def train_and_evaluate_model(
     # OPTIMIZACIÓN DE UMBRAL DE DECISIÓN PROBABILÍSTICO (TAU) EN VALIDACIÓN
     # =========================================================================
     val_probs = model.predict_proba(X_val)[:, 1]
-    best_tau = prob_threshold_min
-    best_score = -999.0
-    best_val_pf = 1.0
+    
+    # Base rate en validación para calcular breakeven de probabilidad
+    base_rate_val = float(np.mean(y_val))
+    breakeven_p = sl_mult / (sl_mult + tp_mult)
+    print(f"[Optimización] Base rate Val: {base_rate_val*100:.1f}% | Breakeven teórico: {breakeven_p*100:.1f}%")
 
-    print("[Optimización] Buscando umbral de probabilidad óptimo (Tau)...")
-    for tau in np.arange(0.52, 0.72, 0.02):
+    best_tau = 0.50
+    best_score = -999.0
+    best_val_pf = 0.0
+    best_trades_val = 0
+
+    # Exploración de rango adaptativo
+    tau_grid = np.arange(max(0.40, round(breakeven_p, 2)), 0.65, 0.01)
+
+    for tau in tau_grid:
         signals = (val_probs >= tau).astype(int)
-        trades_count = np.sum(signals)
-        if trades_count < 15:
+        trades_count = int(np.sum(signals))
+        if trades_count < 20:
             continue
 
         wins = np.sum((signals == 1) & (y_val == 1))
         losses = np.sum((signals == 1) & (y_val == 0))
-        wr = (wins / trades_count) * 100.0 if trades_count > 0 else 0
 
         gross_profit = wins * tp_mult
         gross_loss = losses * sl_mult
-        pf = gross_profit / gross_loss if gross_loss > 0 else gross_profit
+        pf = gross_profit / gross_loss if gross_loss > 0 else (gross_profit if gross_profit > 0 else 0.0)
         net_r = gross_profit - gross_loss
 
         score = net_r * math.sqrt(trades_count)
-        if score > best_score and pf >= 1.25:
+        if pf >= 1.15 and score > best_score:
             best_score = score
             best_tau = float(tau)
             best_val_pf = float(pf)
+            best_trades_val = trades_count
 
-    print(f"[Optimización] ✓ Umbral óptimo calibrado: Tau >= {best_tau:.2f} (PF Val: {best_val_pf:.2f})")
+    # Si ningún tau alcanzó PF >= 1.15, seleccionar el que maximice Net R
+    if best_val_pf == 0.0:
+        for tau in tau_grid:
+            signals = (val_probs >= tau).astype(int)
+            trades_count = int(np.sum(signals))
+            if trades_count < 20:
+                continue
+            wins = np.sum((signals == 1) & (y_val == 1))
+            losses = np.sum((signals == 1) & (y_val == 0))
+            net_r = (wins * tp_mult) - (losses * sl_mult)
+            if net_r > best_score:
+                best_score = net_r
+                best_tau = float(tau)
+                best_val_pf = float((wins * tp_mult) / (losses * sl_mult)) if losses > 0 else 1.0
+                best_trades_val = trades_count
+
+    print(f"[Optimización] ✓ Umbral óptimo calibrado: Tau >= {best_tau:.2f} ({best_trades_val} trades en Val | PF: {best_val_pf:.2f})")
 
     # =========================================================================
     # EVALUACIÓN FINAL EN MUESTRA FUERA DE TIEMPO (OUT-OF-SAMPLE TEST)
@@ -534,7 +566,8 @@ def main():
     parser.add_argument("--bars", type=int, default=120000, help="Cantidad de velas para entrenamiento (default: 120,000)")
     parser.add_argument("--tp-mult", type=float, default=1.5, help="Multiplicador ATR de Take Profit (default: 1.5)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
-    parser.add_argument("--hold-bars", type=int, default=15, help="Límite máximo de retención en velas M1 (default: 15)")
+    parser.add_argument("--hold-bars", type=int, default=30, help="Límite máximo de retención en velas M1 (default: 30)")
+    parser.add_argument("--session-only", action="store_true", default=True, help="Filtrar eventos exclusivamente a sesiones Londres/NY (default: True)")
     parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (ej. 360,000 para 1 año)")
     parser.add_argument("--holdout-pct", type=float, default=0.17, help="Porcentaje reservado para test ciego si no se fijan barras (default: 0.17 ~ 1 año de 6)")
     args = parser.parse_args()

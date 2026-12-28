@@ -315,6 +315,8 @@ def train_and_evaluate_model(
     tp_mult: float = 1.5,
     sl_mult: float = 1.0,
     prob_threshold_min: float = 0.58,
+    test_bars: Optional[int] = None,
+    test_pct: float = 0.15,
 ) -> Dict[str, Any]:
     """
     Entrena el modelo LightGBM/HistGradientBoosting y optimiza el umbral de probabilidad
@@ -325,14 +327,22 @@ def train_and_evaluate_model(
     y = df["target"].values
 
     n = len(df)
-    train_end = int(n * 0.70)
-    val_end = int(n * 0.85)
+    if test_bars is not None and 0 < test_bars < n:
+        n_test = test_bars
+        n_train_val = n - n_test
+        train_end = int(n_train_val * 0.85)
+        val_end = n_train_val
+    else:
+        n_test = int(n * test_pct)
+        n_train_val = n - n_test
+        train_end = int(n_train_val * 0.80)
+        val_end = n_train_val
 
     X_train, y_train = X[:train_end], y[:train_end]
     X_val, y_val = X[train_end:val_end], y[train_end:val_end]
     X_test, y_test = X[val_end:], y[val_end:]
 
-    print(f"\n[Split] Muestra Total: {n:,} | Train: {len(X_train):,} (70%) | Val: {len(X_val):,} (15%) | Test: {len(X_test):,} (15%)")
+    print(f"\n[Split] Muestra Total: {n:,} | Train: {len(X_train):,} ({(len(X_train)/n)*100:.1f}%) | Val: {len(X_val):,} ({(len(X_val)/n)*100:.1f}%) | Test Ciego OOS: {len(X_test):,} ({(len(X_test)/n)*100:.1f}%)")
 
     # Selección de Algoritmo
     if HAS_LIGHTGBM:
@@ -525,6 +535,8 @@ def main():
     parser.add_argument("--tp-mult", type=float, default=1.5, help="Multiplicador ATR de Take Profit (default: 1.5)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
     parser.add_argument("--hold-bars", type=int, default=15, help="Límite máximo de retención en velas M1 (default: 15)")
+    parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (ej. 360,000 para 1 año)")
+    parser.add_argument("--holdout-pct", type=float, default=0.17, help="Porcentaje reservado para test ciego si no se fijan barras (default: 0.17 ~ 1 año de 6)")
     args = parser.parse_args()
 
     check_dependencies()
@@ -546,7 +558,9 @@ def main():
     df_buy = apply_triple_barrier_labeling(
         df_features, direction="BUY", tp_atr_mult=args.tp_mult, sl_atr_mult=args.sl_mult, max_holding_bars=args.hold_bars
     )
-    res_buy = train_and_evaluate_model(df_buy, direction="BUY", tp_mult=args.tp_mult, sl_mult=args.sl_mult)
+    res_buy = train_and_evaluate_model(
+        df_buy, direction="BUY", tp_mult=args.tp_mult, sl_mult=args.sl_mult, test_bars=args.holdout_bars, test_pct=args.holdout_pct
+    )
 
     # 4. Pipeline SELL
     print("\n" + "─" * 60)
@@ -555,7 +569,9 @@ def main():
     df_sell = apply_triple_barrier_labeling(
         df_features, direction="SELL", tp_atr_mult=args.tp_mult, sl_atr_mult=args.sl_mult, max_holding_bars=args.hold_bars
     )
-    res_sell = train_and_evaluate_model(df_sell, direction="SELL", tp_mult=args.tp_mult, sl_mult=args.sl_mult)
+    res_sell = train_and_evaluate_model(
+        df_sell, direction="SELL", tp_mult=args.tp_mult, sl_mult=args.sl_mult, test_bars=args.holdout_bars, test_pct=args.holdout_pct
+    )
 
     # 5. Exportar artefactos de producción
     export_trained_pipeline(res_buy, res_sell)

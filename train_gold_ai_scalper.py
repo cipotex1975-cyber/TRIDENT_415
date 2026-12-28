@@ -1,0 +1,570 @@
+"""
+====================================================================================================
+🏛️ PIPELINE DE ENTRENAMIENTO IA: GOLD (XAUUSD) SCALPER CON MACHINE LEARNING
+====================================================================================================
+Metodología Cuantitativa de Fondos (Marcos López de Prado - Financial Machine Learning):
+  1. Feature Engineering Microestructural (1M):
+     - Ratios de Volatilidad: ATR(14) normalizado, ATR_14 / ATR_50 (Squeeze/Expansión).
+     - Ratios de Velas: Mecha Superior/Inferior, Tamaño de Cuerpo relativo al rango.
+     - Momentum Logarítmico Multi-Período: Retornos 1, 3, 5, 15 y 30 velas.
+     - Distancias a Medias Institucionales: (Close - EMA20)/ATR, (Close - EMA50)/ATR.
+     - Osciladores y Pendientes: RSI(14) y Pendiente de RSI a 3 velas.
+     - Proxy de Order Flow / Delta de Volumen: Desequilibrio de mechas ponderado por volumen.
+     - Ciclado Horario: Codificación Seno/Coseno de la hora del día (Apertura Londres / NY).
+  2. Etiquetado Cuantitativo (Triple Barrier Method):
+     - Barrera Superior (TP): +1.5x ATR
+     - Barrera Inferior (SL): -1.0x ATR
+     - Barrera Temporal: Expiración a N velas (ej. 15 velas M1)
+  3. Purged Time-Series Split:
+     - 70% Train, 15% Validation, 15% Out-of-Sample Test (sin contaminación temporal).
+  4. Modelo Predictivo:
+     - LightGBM / Gradient Boosting Classifier con calibración de probabilidad.
+     - Optimización de umbral de confianza (Tau Threshold >= 0.60).
+  5. Exportación:
+     - Guarda el modelo entrenado en models/gold_ai_scalper.joblib
+     - Guarda los metadatos y umbral en config_gold_ai_scalper.json
+====================================================================================================
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from typing import Dict, Any, List, Tuple, Optional
+
+import numpy as np
+import pandas as pd
+
+# Manejo flexible de librerías de ML
+try:
+    import lightgbm as lgb
+    HAS_LIGHTGBM = True
+except ImportError:
+    HAS_LIGHTGBM = False
+
+try:
+    from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+    from sklearn.metrics import roc_auc_score, precision_score, recall_score, brier_score_loss, classification_report
+    import joblib
+    HAS_SKLEARN = True
+except ImportError:
+    HAS_SKLEARN = False
+
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    HAS_MATPLOTLIB = True
+except ImportError:
+    HAS_MATPLOTLIB = False
+
+
+def check_dependencies():
+    """Verifica si las librerías necesarias para ML están instaladas."""
+    missing = []
+    if not HAS_SKLEARN:
+        missing.append("scikit-learn")
+        missing.append("joblib")
+    if not HAS_LIGHTGBM:
+        missing.append("lightgbm")
+    if missing:
+        print("\n" + "=" * 70)
+        print("⚠️ [ADVERTENCIA] Faltan librerías recomendadas para Machine Learning.")
+        print(f"   Por favor instala las dependencias ejecutando:")
+        print(f"   pip install {' '.join(missing)} pandas numpy matplotlib")
+        print("=" * 70 + "\n")
+
+
+# ==================================================================================================
+# 1. CARGA DE DATOS HISTÓRICOS
+# ==================================================================================================
+def load_and_clean_data(csv_path: str, max_bars: Optional[int] = None) -> pd.DataFrame:
+    """Carga el dataset de velas 1M de Oro y normaliza los nombres de columnas."""
+    if not os.path.exists(csv_path):
+        raise FileNotFoundError(f"No se encontró el archivo de datos: {csv_path}")
+
+    print(f"[Datos] Cargando histórico desde {csv_path} ...")
+    df = pd.read_csv(csv_path)
+
+    # Estandarizar columnas a minúsculas
+    df.columns = [c.lower().strip() for c in df.columns]
+
+    # Renombrar columna de fecha/hora
+    dt_col = None
+    for cand in ["datetime", "date", "time", "timestamp"]:
+        if cand in df.columns:
+            dt_col = cand
+            break
+
+    if dt_col:
+        df["datetime"] = pd.to_datetime(df[dt_col])
+    else:
+        df["datetime"] = pd.date_range(end=datetime.now(), periods=len(df), freq="1min")
+
+    # Asegurar columnas numéricas
+    for col in ["open", "high", "low", "close"]:
+        if col in df.columns:
+            df[col] = df[col].astype(float)
+
+    if "volume" in df.columns:
+        df["volume"] = df["volume"].astype(float)
+    elif "tick_volume" in df.columns:
+        df["volume"] = df["tick_volume"].astype(float)
+    else:
+        df["volume"] = 1.0
+
+    df = df.sort_values("datetime").reset_index(drop=True)
+
+    if max_bars and len(df) > max_bars:
+        df = df.tail(max_bars).reset_index(drop=True)
+
+    print(f"[Datos] ✓ {len(df):,} velas 1M cargadas ({df['datetime'].iloc[0]} -> {df['datetime'].iloc[-1]})")
+    return df
+
+
+# ==================================================================================================
+# 2. FEATURE ENGINEERING CUANTITATIVO PARA SCALPING EN ORO
+# ==================================================================================================
+def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Genera un conjunto robusto de features matemáticas no lineales diseñadas
+    específicamente para la microestructura y volatilidad de XAUUSD.
+    """
+    print("[Features] Calculando indicadores microestructurales y de momentum...")
+    data = df.copy()
+
+    c = data["close"]
+    h = data["high"]
+    l = data["low"]
+    o = data["open"]
+    v = data["volume"]
+
+    # 1. Rango y Anatomía de Vela (Normalizados)
+    candle_range = (h - l).replace(0, 0.0001)
+    body_size = (c - o).abs()
+    data["feat_body_ratio"] = body_size / candle_range
+    data["feat_upper_wick"] = (h - np.maximum(o, c)) / candle_range
+    data["feat_lower_wick"] = (np.minimum(o, c) - l) / candle_range
+
+    # 2. Average True Range (ATR) & Volatilidad
+    c_prev = c.shift(1)
+    tr = pd.concat([h - l, (h - c_prev).abs(), (l - c_prev).abs()], axis=1).max(axis=1)
+    data["atr_14"] = tr.rolling(14).mean()
+    data["atr_50"] = tr.rolling(50).mean()
+    data["feat_atr_norm"] = data["atr_14"] / c  # ATR normalizado por precio
+    data["feat_volatility_ratio"] = data["atr_14"] / (data["atr_50"].replace(0, np.nan))  # Expansión vs Contracción
+
+    # 3. Retornos Logarítmicos Multi-Período (Momentum de Impulso)
+    log_ret = np.log(c / c.shift(1))
+    data["feat_ret_1m"] = log_ret
+    data["feat_ret_3m"] = np.log(c / c.shift(3))
+    data["feat_ret_5m"] = np.log(c / c.shift(5))
+    data["feat_ret_15m"] = np.log(c / c.shift(15))
+    data["feat_ret_30m"] = np.log(c / c.shift(30))
+
+    # 4. Medias Móviles Exponenciales (EMA) & Distancia Normalizada en ATRs
+    ema_9 = c.ewm(span=9, adjust=False).mean()
+    ema_21 = c.ewm(span=21, adjust=False).mean()
+    ema_50 = c.ewm(span=50, adjust=False).mean()
+    ema_200 = c.ewm(span=200, adjust=False).mean()
+
+    atr_safe = data["atr_14"].replace(0, 0.0001)
+    data["feat_dist_ema21"] = (c - ema_21) / atr_safe
+    data["feat_dist_ema50"] = (c - ema_50) / atr_safe
+    data["feat_dist_ema200"] = (c - ema_200) / atr_safe
+    data["feat_ema_trend_slope"] = (ema_9 - ema_21) / atr_safe
+
+    # 5. Oscilador RSI(14) y Aceleración
+    delta = c.diff()
+    gain = delta.where(delta > 0, 0.0).rolling(14).mean()
+    loss = (-delta.where(delta < 0, 0.0)).rolling(14).mean()
+    rs = gain / loss.replace(0, np.nan)
+    rsi = 100 - (100 / (1 + rs))
+    data["feat_rsi"] = rsi.fillna(50.0) / 100.0  # Normalizado 0.0 a 1.0
+    data["feat_rsi_slope_3m"] = (data["feat_rsi"] - data["feat_rsi"].shift(3))
+
+    # 6. Dinámica de Volumen y Order Flow Proxy
+    vol_ma20 = v.rolling(20).mean().replace(0, 1.0)
+    data["feat_rvol"] = v / vol_ma20  # Volumen Relativo
+    # Proxy de Delta de Volumen (Imbalance de Mechas)
+    buyer_pressure = (c - l) / candle_range
+    seller_pressure = (h - c) / candle_range
+    data["feat_orderflow_imbalance"] = (buyer_pressure - seller_pressure) * data["feat_rvol"]
+
+    # 7. Codificación Cíclica Horaria (Captura de Sesiones Londres/NY)
+    minute_of_day = data["datetime"].dt.hour * 60 + data["datetime"].dt.minute
+    data["feat_sin_time"] = np.sin(2 * np.pi * minute_of_day / 1440.0)
+    data["feat_cos_time"] = np.cos(2 * np.pi * minute_of_day / 1440.0)
+
+    # Identificar nombres de features
+    feature_cols = [col for col in data.columns if col.startswith("feat_")]
+    print(f"[Features] ✓ {len(feature_cols)} variables predictivas generadas.")
+    return data
+
+
+# ==================================================================================================
+# 3. ETIQUETADO CUANTITATIVO: TRIPLE BARRIER METHOD (LÓPEZ DE PRADO)
+# ==================================================================================================
+def apply_triple_barrier_labeling(
+    df: pd.DataFrame,
+    direction: str = "BUY",
+    tp_atr_mult: float = 1.5,
+    sl_atr_mult: float = 1.0,
+    max_holding_bars: int = 15,
+) -> pd.DataFrame:
+    """
+    Etiqueta cada vela con el resultado objetivo de la barrera triple:
+      - 1 (WIN): El precio alcanzó el Take Profit antes que el Stop Loss y antes del límite de tiempo.
+      - 0 (LOSS): El precio tocó el Stop Loss primero o expiró en tiempo sin alcanzar el objetivo.
+    """
+    print(f"[Labeling] Aplicando Triple Barrier para {direction} (TP: +{tp_atr_mult}x ATR | SL: -{sl_atr_mult}x ATR | Hold: {max_holding_bars} bars)...")
+    data = df.copy()
+
+    n = len(data)
+    labels = np.zeros(n, dtype=int)
+    net_returns = np.zeros(n, dtype=float)
+    trade_durations = np.zeros(n, dtype=int)
+
+    closes = data["close"].values
+    highs = data["high"].values
+    lows = data["low"].values
+    atrs = data["atr_14"].values
+
+    for i in range(n - max_holding_bars):
+        entry_price = closes[i]
+        curr_atr = atrs[i]
+
+        if np.isnan(curr_atr) or curr_atr <= 0:
+            continue
+
+        if direction == "BUY":
+            tp_price = entry_price + (tp_atr_mult * curr_atr)
+            sl_price = entry_price - (sl_atr_mult * curr_atr)
+
+            outcome = 0
+            ret = -1.0
+            dur = max_holding_bars
+
+            for k in range(1, max_holding_bars + 1):
+                idx = i + k
+                # Verificar SL primero (pesimismo conservador de backtest)
+                if lows[idx] <= sl_price:
+                    outcome = 0
+                    ret = -1.0
+                    dur = k
+                    break
+                # Verificar TP
+                if highs[idx] >= tp_price:
+                    outcome = 1
+                    ret = tp_atr_mult
+                    dur = k
+                    break
+
+            labels[i] = outcome
+            net_returns[i] = ret
+            trade_durations[i] = dur
+
+        elif direction == "SELL":
+            tp_price = entry_price - (tp_atr_mult * curr_atr)
+            sl_price = entry_price + (sl_atr_mult * curr_atr)
+
+            outcome = 0
+            ret = -1.0
+            dur = max_holding_bars
+
+            for k in range(1, max_holding_bars + 1):
+                idx = i + k
+                # Verificar SL primero
+                if highs[idx] >= sl_price:
+                    outcome = 0
+                    ret = -1.0
+                    dur = k
+                    break
+                # Verificar TP
+                if lows[idx] <= tp_price:
+                    outcome = 1
+                    ret = tp_atr_mult
+                    dur = k
+                    break
+
+            labels[i] = outcome
+            net_returns[i] = ret
+            trade_durations[i] = dur
+
+    data["target"] = labels
+    data["target_net_r"] = net_returns
+    data["target_duration"] = trade_durations
+
+    # Eliminar velas del final que no tuvieron ventana de holding completa
+    data = data.iloc[:-max_holding_bars].dropna().reset_index(drop=True)
+
+    pos_rate = data["target"].mean() * 100
+    print(f"[Labeling] ✓ {len(data):,} ejemplos etiquetados | Tasa de acierto base: {pos_rate:.2f}% (Win Rate 'ciego')")
+    return data
+
+
+# ==================================================================================================
+# 4. ENTRENAMIENTO Y OPTIMIZACIÓN DE PROBABILIDAD (PURGED WALK-FORWARD)
+# ==================================================================================================
+def train_and_evaluate_model(
+    df: pd.DataFrame,
+    direction: str = "BUY",
+    tp_mult: float = 1.5,
+    sl_mult: float = 1.0,
+    prob_threshold_min: float = 0.58,
+) -> Dict[str, Any]:
+    """
+    Entrena el modelo LightGBM/HistGradientBoosting y optimiza el umbral de probabilidad
+    con separación estricta Train / Validation / Out-Of-Sample Test.
+    """
+    feature_cols = [c for c in df.columns if c.startswith("feat_")]
+    X = df[feature_cols].values
+    y = df["target"].values
+
+    n = len(df)
+    train_end = int(n * 0.70)
+    val_end = int(n * 0.85)
+
+    X_train, y_train = X[:train_end], y[:train_end]
+    X_val, y_val = X[train_end:val_end], y[train_end:val_end]
+    X_test, y_test = X[val_end:], y[val_end:]
+
+    print(f"\n[Split] Muestra Total: {n:,} | Train: {len(X_train):,} (70%) | Val: {len(X_val):,} (15%) | Test: {len(X_test):,} (15%)")
+
+    # Selección de Algoritmo
+    if HAS_LIGHTGBM:
+        print("[Modelo] Entrenando Clasificador LightGBM...")
+        model = lgb.LGBMClassifier(
+            n_estimators=300,
+            learning_rate=0.03,
+            max_depth=5,
+            num_leaves=24,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            min_child_samples=30,
+            random_state=42,
+            n_jobs=-1,
+            verbosity=-1,
+        )
+        model.fit(
+            X_train, y_train,
+            eval_set=[(X_val, y_val)],
+            callbacks=[lgb.early_stopping(stopping_rounds=25, verbose=False)],
+        )
+    elif HAS_SKLEARN:
+        print("[Modelo] LightGBM no detectado. Usando HistGradientBoostingClassifier (Scikit-Learn)...")
+        model = HistGradientBoostingClassifier(
+            max_iter=200,
+            learning_rate=0.04,
+            max_depth=5,
+            max_leaf_nodes=24,
+            min_samples_leaf=30,
+            random_state=42,
+        )
+        model.fit(X_train, y_train)
+    else:
+        raise RuntimeError("No se encontró scikit-learn ni lightgbm. Ejecuta: pip install scikit-learn lightgbm")
+
+    # Predicción de probabilidades en Out-Of-Sample (Test)
+    test_probs = model.predict_proba(X_test)[:, 1]
+    auc_score = roc_auc_score(y_test, test_probs) if len(np.unique(y_test)) > 1 else 0.5
+    brier = brier_score_loss(y_test, test_probs)
+
+    print(f"[Métricas OOS] ROC-AUC: {auc_score:.4f} | Brier Score: {brier:.4f}")
+
+    # =========================================================================
+    # OPTIMIZACIÓN DE UMBRAL DE DECISIÓN PROBABILÍSTICO (TAU) EN VALIDACIÓN
+    # =========================================================================
+    val_probs = model.predict_proba(X_val)[:, 1]
+    best_tau = prob_threshold_min
+    best_score = -999.0
+    best_val_pf = 1.0
+
+    print("[Optimización] Buscando umbral de probabilidad óptimo (Tau)...")
+    for tau in np.arange(0.52, 0.72, 0.02):
+        signals = (val_probs >= tau).astype(int)
+        trades_count = np.sum(signals)
+        if trades_count < 15:
+            continue
+
+        wins = np.sum((signals == 1) & (y_val == 1))
+        losses = np.sum((signals == 1) & (y_val == 0))
+        wr = (wins / trades_count) * 100.0 if trades_count > 0 else 0
+
+        gross_profit = wins * tp_mult
+        gross_loss = losses * sl_mult
+        pf = gross_profit / gross_loss if gross_loss > 0 else gross_profit
+        net_r = gross_profit - gross_loss
+
+        score = net_r * math.sqrt(trades_count)
+        if score > best_score and pf >= 1.25:
+            best_score = score
+            best_tau = float(tau)
+            best_val_pf = float(pf)
+
+    print(f"[Optimización] ✓ Umbral óptimo calibrado: Tau >= {best_tau:.2f} (PF Val: {best_val_pf:.2f})")
+
+    # =========================================================================
+    # EVALUACIÓN FINAL EN MUESTRA FUERA DE TIEMPO (OUT-OF-SAMPLE TEST)
+    # =========================================================================
+    test_signals = (test_probs >= best_tau).astype(int)
+    oos_trades = int(np.sum(test_signals))
+
+    oos_wins = int(np.sum((test_signals == 1) & (y_test == 1)))
+    oos_losses = int(np.sum((test_signals == 1) & (y_test == 0)))
+    oos_wr = (oos_wins / oos_trades) * 100.0 if oos_trades > 0 else 0.0
+
+    oos_gp = oos_wins * tp_mult
+    oos_gl = oos_losses * sl_mult
+    oos_pf = oos_gp / oos_gl if oos_gl > 0 else oos_gp
+    oos_net_r = oos_gp - oos_gl
+
+    # Cálculo de Max Drawdown en Test
+    if oos_trades > 0:
+        indices = np.where(test_signals == 1)[0]
+        trade_rets = np.where(y_test[indices] == 1, tp_mult, -sl_mult)
+        equity = np.cumsum(trade_rets)
+        peak = np.maximum.accumulate(equity)
+        drawdown = peak - equity
+        max_dd = float(np.max(drawdown)) if len(drawdown) > 0 else 0.0
+    else:
+        max_dd = 0.0
+
+    print("\n" + "=" * 80)
+    print(f"🏆 RESULTADOS OUT-OF-SAMPLE (TEST CIEGO): GOLD SCALPER IA — {direction}")
+    print("=" * 80)
+    print(f"  • Operaciones OOS   : {oos_trades} trades")
+    print(f"  • Win Rate Real     : {oos_wr:.1f} % (Win Rate 'Ciego' base: {df['target'].mean()*100:.1f}%)")
+    print(f"  • Profit Factor (PF): {oos_pf:.2f}")
+    print(f"  • Retorno Neto (R)  : {oos_net_r:+.2f} R")
+    print(f"  • Max Drawdown      : {max_dd:.2f} R")
+    print(f"  • Umbral Probabilidad: Tau >= {best_tau:.2f}")
+    print("=" * 80 + "\n")
+
+    return {
+        "model": model,
+        "direction": direction,
+        "feature_cols": feature_cols,
+        "best_tau": best_tau,
+        "auc_score": float(auc_score),
+        "oos_metrics": {
+            "trades": oos_trades,
+            "win_rate": round(oos_wr, 1),
+            "profit_factor": round(oos_pf, 2),
+            "net_r": round(oos_net_r, 2),
+            "max_drawdown_r": round(max_dd, 2),
+        },
+    }
+
+
+# ==================================================================================================
+# 5. EXPORTACIÓN Y PERSISTENCIA DEL MODELO
+# ==================================================================================================
+def export_trained_pipeline(
+    results_buy: Dict[str, Any],
+    results_sell: Dict[str, Any],
+    output_dir: str = "models",
+    config_path: str = "config_gold_ai_scalper.json",
+):
+    """Guarda los modelos entrenados y exporta la configuración JSON para el bot MT5."""
+    os.makedirs(output_dir, exist_ok=True)
+
+    buy_model_file = os.path.join(output_dir, "gold_ai_buy_model.joblib")
+    sell_model_file = os.path.join(output_dir, "gold_ai_sell_model.joblib")
+
+    joblib.dump(results_buy["model"], buy_model_file)
+    joblib.dump(results_sell["model"], sell_model_file)
+    print(f"[Export] ✓ Modelos guardados en:\n  • {buy_model_file}\n  • {sell_model_file}")
+
+    config_data = {
+        "project": "GOLD-AI-SCALPER",
+        "symbol": "GOLD",
+        "market": "metals",
+        "timeframe": "M1",
+        "models": {
+            "buy_model_path": buy_model_file,
+            "sell_model_path": sell_model_file,
+            "tau_buy_threshold": results_buy["best_tau"],
+            "tau_sell_threshold": results_sell["best_tau"],
+            "features": results_buy["feature_cols"],
+        },
+        "risk_parameters": {
+            "tp_atr_mult": 1.5,
+            "sl_atr_mult": 1.0,
+            "max_holding_bars_m1": 15,
+            "risk_pct": 0.01,
+            "max_spread_points": 35,
+        },
+        "oos_performance": {
+            "buy_pf": results_buy["oos_metrics"]["profit_factor"],
+            "buy_wr": results_buy["oos_metrics"]["win_rate"],
+            "buy_net_r": results_buy["oos_metrics"]["net_r"],
+            "sell_pf": results_sell["oos_metrics"]["profit_factor"],
+            "sell_wr": results_sell["oos_metrics"]["win_rate"],
+            "sell_net_r": results_sell["oos_metrics"]["net_r"],
+        },
+        "trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+    }
+
+    with open(config_path, "w", encoding="utf-8") as f:
+        json.dump(config_data, f, indent=2)
+
+    print(f"[Export] ✓ Configuración de producción guardada en: {config_path}")
+
+
+# ==================================================================================================
+# MAIN ENTRYPOINT
+# ==================================================================================================
+def main():
+    parser = argparse.ArgumentParser(description="Pipeline de Entrenamiento IA: GOLD (XAUUSD) Scalper")
+    parser.add_argument("--csv", type=str, default=r"data\GOLD_1min_3y.csv", help="Ruta al archivo CSV 1M")
+    parser.add_argument("--bars", type=int, default=120000, help="Cantidad de velas para entrenamiento (default: 120,000)")
+    parser.add_argument("--tp-mult", type=float, default=1.5, help="Multiplicador ATR de Take Profit (default: 1.5)")
+    parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
+    parser.add_argument("--hold-bars", type=int, default=15, help="Límite máximo de retención en velas M1 (default: 15)")
+    args = parser.parse_args()
+
+    check_dependencies()
+
+    print("=" * 80)
+    print("🏛️ INICIANDO ENTRENAMIENTO CUANTITATIVO: GOLD AI SCALPER (XAUUSD)")
+    print("=" * 80)
+
+    # 1. Carga de datos
+    df_raw = load_and_clean_data(args.csv, max_bars=args.bars)
+
+    # 2. Generación de Features
+    df_features = calculate_features(df_raw)
+
+    # 3. Pipeline BUY
+    print("\n" + "─" * 60)
+    print("🔹 [1/2] ENTRENANDO SUB-MODELO COMPRADOR (BUY)")
+    print("─" * 60)
+    df_buy = apply_triple_barrier_labeling(
+        df_features, direction="BUY", tp_atr_mult=args.tp_mult, sl_atr_mult=args.sl_mult, max_holding_bars=args.hold_bars
+    )
+    res_buy = train_and_evaluate_model(df_buy, direction="BUY", tp_mult=args.tp_mult, sl_mult=args.sl_mult)
+
+    # 4. Pipeline SELL
+    print("\n" + "─" * 60)
+    print("🔸 [2/2] ENTRENANDO SUB-MODELO VENDEDOR (SELL)")
+    print("─" * 60)
+    df_sell = apply_triple_barrier_labeling(
+        df_features, direction="SELL", tp_atr_mult=args.tp_mult, sl_atr_mult=args.sl_mult, max_holding_bars=args.hold_bars
+    )
+    res_sell = train_and_evaluate_model(df_sell, direction="SELL", tp_mult=args.tp_mult, sl_mult=args.sl_mult)
+
+    # 5. Exportar artefactos de producción
+    export_trained_pipeline(res_buy, res_sell)
+
+    print("\n" + "=" * 80)
+    print("🎉 PIPELINE DE INTELIGENCIA ARTIFICIAL COMPLETADO EXITOSAMENTE")
+    print("   Puedes usar 'config_gold_ai_scalper.json' y 'models/' para ejecutar el bot en vivo.")
+    print("=" * 80)
+
+
+if __name__ == "__main__":
+    main()

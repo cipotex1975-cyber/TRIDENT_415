@@ -378,22 +378,17 @@ def train_and_evaluate_model(
     y = df["target"].values
 
     n = len(df)
-    if test_bars is not None and 0 < test_bars < n:
-        n_test = test_bars
-        n_train_val = n - n_test
-        train_end = int(n_train_val * 0.85)
-        val_end = n_train_val
-    else:
-        n_test = int(n * test_pct)
-        n_train_val = n - n_test
-        train_end = int(n_train_val * 0.80)
-        val_end = n_train_val
+    # Si se especificó test_pct o se calcula proporcionalmente
+    n_test = int(n * test_pct)
+    n_train_val = n - n_test
+    train_end = int(n_train_val * 0.85)
+    val_end = n_train_val
 
     X_train, y_train = X[:train_end], y[:train_end]
     X_val, y_val = X[train_end:val_end], y[train_end:val_end]
     X_test, y_test = X[val_end:], y[val_end:]
 
-    print(f"\n[Split] Muestra Total: {n:,} | Train: {len(X_train):,} ({(len(X_train)/n)*100:.1f}%) | Val: {len(X_val):,} ({(len(X_val)/n)*100:.1f}%) | Test Ciego OOS: {len(X_test):,} ({(len(X_test)/n)*100:.1f}%)")
+    print(f"\n[Split] Muestra Total Filtrada: {n:,} | Train: {len(X_train):,} ({(len(X_train)/n)*100:.1f}%) | Val: {len(X_val):,} ({(len(X_val)/n)*100:.1f}%) | Test Ciego OOS: {len(X_test):,} ({(len(X_test)/n)*100:.1f}%)")
 
     # Selección de Algoritmo
     if HAS_LIGHTGBM:
@@ -450,14 +445,15 @@ def train_and_evaluate_model(
     best_score = -999.0
     best_val_pf = 0.0
     best_trades_val = 0
+    max_allowed_trades = max(30, int(len(y_val) * 0.08))  # Máximo 8% de velas para evitar sobre-operación
 
-    # Exploración de rango adaptativo
-    tau_grid = np.arange(max(0.40, round(breakeven_p, 2)), 0.65, 0.01)
+    # Exploración de rango de alta convicción (Tau >= 0.46)
+    tau_grid = np.arange(0.46, 0.65, 0.01)
 
     for tau in tau_grid:
         signals = (val_probs >= tau).astype(int)
         trades_count = int(np.sum(signals))
-        if trades_count < 20:
+        if trades_count < 25 or trades_count > max_allowed_trades:
             continue
 
         wins = np.sum((signals == 1) & (y_val == 1))
@@ -469,27 +465,32 @@ def train_and_evaluate_model(
         net_r = gross_profit - gross_loss
 
         score = net_r * math.sqrt(trades_count)
-        if pf >= 1.15 and score > best_score:
+        if pf >= 1.20 and score > best_score:
             best_score = score
             best_tau = float(tau)
             best_val_pf = float(pf)
             best_trades_val = trades_count
 
-    # Si ningún tau alcanzó PF >= 1.15, seleccionar el que maximice Net R
+    # Si ningún tau alcanzó PF >= 1.20 con suficientes trades, buscar el mejor PF con convicción
     if best_val_pf == 0.0:
         for tau in tau_grid:
             signals = (val_probs >= tau).astype(int)
             trades_count = int(np.sum(signals))
-            if trades_count < 20:
+            if trades_count < 20 or trades_count > max_allowed_trades:
                 continue
             wins = np.sum((signals == 1) & (y_val == 1))
             losses = np.sum((signals == 1) & (y_val == 0))
-            net_r = (wins * tp_mult) - (losses * sl_mult)
-            if net_r > best_score:
-                best_score = net_r
+            if losses == 0:
+                continue
+            pf = (wins * tp_mult) / (losses * sl_mult)
+            if pf > best_val_pf:
+                best_val_pf = float(pf)
                 best_tau = float(tau)
-                best_val_pf = float((wins * tp_mult) / (losses * sl_mult)) if losses > 0 else 1.0
                 best_trades_val = trades_count
+
+    # Fallback seguro a Tau 0.50 si la optimización fue inconclusa
+    if best_val_pf == 0.0:
+        best_tau = 0.50
 
     print(f"[Optimización] ✓ Umbral óptimo calibrado: Tau >= {best_tau:.2f} ({best_trades_val} trades en Val | PF: {best_val_pf:.2f})")
 

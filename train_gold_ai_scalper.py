@@ -128,12 +128,34 @@ def load_and_clean_data(csv_path: str, max_bars: Optional[int] = None) -> pd.Dat
 # ==================================================================================================
 # 2. FEATURE ENGINEERING CUANTITATIVO PARA SCALPING EN ORO
 # ==================================================================================================
+def resample_to_timeframe(df: pd.DataFrame, timeframe: str = "5min") -> pd.DataFrame:
+    """Convierte velas 1M a 5M (o la temporalidad indicada) de forma exacta y limpia."""
+    if timeframe.lower() in ["1min", "1m"]:
+        return df
+
+    print(f"[Preproceso] Resampleando histórico 1M a {timeframe.upper()}...")
+    df_indexed = df.set_index("datetime")
+    ohlcv_dict = {
+        "open": "first",
+        "high": "max",
+        "low": "min",
+        "close": "last",
+        "volume": "sum",
+    }
+    resampled = df_indexed.resample(timeframe).agg(ohlcv_dict).dropna().reset_index()
+    print(f"[Preproceso] ✓ {len(resampled):,} velas de {timeframe.upper()} generadas ({resampled['datetime'].iloc[0]} -> {resampled['datetime'].iloc[-1]})")
+    return resampled
+
+
+# ==================================================================================================
+# 2. FEATURE ENGINEERING CUANTITATIVO PARA SCALPING EN ORO (5M / MULTI-TF)
+# ==================================================================================================
 def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     """
     Genera un conjunto robusto de features matemáticas no lineales multi-timeframe
-    específicamente para la microestructura y volatilidad de XAUUSD.
+    diseñadas específicamente para la dinámica de 5 Minutos (M5) en XAUUSD.
     """
-    print("[Features] Calculando indicadores microestructurales y de momentum multi-TF...")
+    print("[Features] Calculando indicadores microestructurales y de momentum 5M...")
     data = df.copy()
 
     c = data["close"]
@@ -142,7 +164,7 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     o = data["open"]
     v = data["volume"]
 
-    # 1. Rango y Anatomía de Vela 1M (Normalizados)
+    # 1. Rango y Anatomía de Vela (Normalizados)
     candle_range = (h - l).replace(0, 0.0001)
     body_size = (c - o).abs()
     data["feat_body_ratio"] = body_size / candle_range
@@ -157,12 +179,12 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     data["feat_atr_norm"] = data["atr_14"] / c  # ATR normalizado por precio
     data["feat_volatility_ratio"] = data["atr_14"] / (data["atr_50"].replace(0, np.nan))  # Expansión vs Contracción
 
-    # 3. Retornos Logarítmicos Multi-Período (Momentum de Impulso)
-    data["feat_ret_1m"] = np.log(c / c.shift(1))
-    data["feat_ret_3m"] = np.log(c / c.shift(3))
-    data["feat_ret_5m"] = np.log(c / c.shift(5))
-    data["feat_ret_15m"] = np.log(c / c.shift(15))
-    data["feat_ret_30m"] = np.log(c / c.shift(30))
+    # 3. Retornos Logarítmicos Multi-Período (Momentum de Impulso en 5M)
+    data["feat_ret_1bar"] = np.log(c / c.shift(1))   # Retorno 5m
+    data["feat_ret_3bars"] = np.log(c / c.shift(3))  # Retorno 15m
+    data["feat_ret_6bars"] = np.log(c / c.shift(6))  # Retorno 30m
+    data["feat_ret_12bars"] = np.log(c / c.shift(12)) # Retorno 1H
+    data["feat_ret_48bars"] = np.log(c / c.shift(48)) # Retorno 4H
 
     # 4. Medias Móviles Exponenciales (EMA) & Distancia Normalizada en ATRs
     ema_9 = c.ewm(span=9, adjust=False).mean()
@@ -176,39 +198,38 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     data["feat_dist_ema200"] = (c - ema_200) / atr_safe
     data["feat_ema_trend_slope"] = (ema_9 - ema_21) / atr_safe
 
-    # 5. Oscilador RSI(14) y Aceleración
+    # 5. Estructura Mayor (Distancia a EMA50 de 1H y 4H)
+    ema_1h_50 = c.ewm(span=600, adjust=False).mean()  # 1H EMA50 en barras 5M
+    ema_4h_50 = c.ewm(span=2400, adjust=False).mean() # 4H EMA50 en barras 5M
+    data["feat_dist_ema1h"] = (c - ema_1h_50) / atr_safe
+    data["feat_dist_ema4h"] = (c - ema_4h_50) / atr_safe
+
+    # 6. Oscilador RSI(14) y Pendiente de Aceleración
     delta = c.diff()
     gain = delta.where(delta > 0, 0.0).rolling(14).mean()
     loss = (-delta.where(delta < 0, 0.0)).rolling(14).mean()
     rs = gain / loss.replace(0, np.nan)
     rsi = 100 - (100 / (1 + rs))
     data["feat_rsi"] = rsi.fillna(50.0) / 100.0  # Normalizado 0.0 a 1.0
-    data["feat_rsi_slope_3m"] = (data["feat_rsi"] - data["feat_rsi"].shift(3))
+    data["feat_rsi_slope_3bars"] = (data["feat_rsi"] - data["feat_rsi"].shift(3))
 
-    # 6. Dinámica de Volumen y Order Flow Proxy
+    # 7. Dinámica de Volumen y Order Flow Proxy
     vol_ma20 = v.rolling(20).mean().replace(0, 1.0)
     data["feat_rvol"] = v / vol_ma20  # Volumen Relativo
     buyer_pressure = (c - l) / candle_range
     seller_pressure = (h - c) / candle_range
     data["feat_orderflow_imbalance"] = (buyer_pressure - seller_pressure) * data["feat_rvol"]
 
-    # 7. Contexto Multi-Timeframe Sintético (5M y 15M)
-    ema_5m_50 = c.ewm(span=250, adjust=False).mean()   # Proxy de EMA50 en 5M (50*5 = 250 barras 1M)
-    ema_15m_50 = c.ewm(span=750, adjust=False).mean()  # Proxy de EMA50 en 15M (50*15 = 750 barras 1M)
-    data["feat_mtf_dist_ema5m"] = (c - ema_5m_50) / atr_safe
-    data["feat_mtf_dist_ema15m"] = (c - ema_15m_50) / atr_safe
-
     # 8. Codificación Cíclica Horaria y Filtro de Sesión (Londres / Nueva York)
     hours = data["datetime"].dt.hour
     minute_of_day = hours * 60 + data["datetime"].dt.minute
     data["feat_sin_time"] = np.sin(2 * np.pi * minute_of_day / 1440.0)
     data["feat_cos_time"] = np.cos(2 * np.pi * minute_of_day / 1440.0)
-    # Variable binaria de sesión activa de liquidez (07:00 a 20:00 UTC)
-    data["feat_is_active_session"] = ((hours >= 7) & (hours < 20)).astype(float)
+    data["feat_is_active_session"] = ((hours >= 7) & (hours < 19)).astype(float)
 
     # Identificar nombres de features
     feature_cols = [col for col in data.columns if col.startswith("feat_")]
-    print(f"[Features] ✓ {len(feature_cols)} variables predictivas multi-TF generadas.")
+    print(f"[Features] ✓ {len(feature_cols)} variables predictivas 5M generadas.")
     return data
 
 
@@ -551,9 +572,10 @@ def train_and_evaluate_model(
 def export_trained_pipeline(
     results_buy: Dict[str, Any],
     results_sell: Dict[str, Any],
+    timeframe: str = "5min",
     tp_mult: float = 1.8,
     sl_mult: float = 1.0,
-    hold_bars: int = 35,
+    hold_bars: int = 16,
     output_dir: str = "models",
     config_path: str = "config_gold_ai_scalper.json",
 ):
@@ -571,7 +593,7 @@ def export_trained_pipeline(
         "project": "GOLD-AI-SCALPER",
         "symbol": "GOLD",
         "market": "metals",
-        "timeframe": "M1",
+        "timeframe": timeframe,
         "models": {
             "buy_model_path": buy_model_file,
             "sell_model_path": sell_model_file,
@@ -617,22 +639,23 @@ def main():
     parser = argparse.ArgumentParser(description="Pipeline de Entrenamiento IA: GOLD (XAUUSD) Scalper")
     parser.add_argument("--csv", type=str, default=r"data\GOLD_1min_3y.csv", help="Ruta al archivo CSV 1M")
     parser.add_argument("--bars", type=int, default=120000, help="Cantidad de velas para entrenamiento (default: 120,000)")
+    parser.add_argument("--timeframe", type=str, default="5min", help="Temporalidad objetivo de trading (default: 5min)")
+    parser.add_argument("--hold-bars", type=int, default=16, help="Límite máximo de retención en velas (default: 16 velas 5M = 1.3 horas)")
     parser.add_argument("--tp-mult", type=float, default=1.8, help="Multiplicador ATR de Take Profit (default: 1.8)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
-    parser.add_argument("--hold-bars", type=int, default=35, help="Límite máximo de retención en velas M1 (default: 35)")
     parser.add_argument("--session-only", action="store_true", default=True, help="Filtrar eventos exclusivamente a sesiones Londres/NY (default: True)")
-    parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (ej. 360,000 para 1 año)")
-    parser.add_argument("--holdout-pct", type=float, default=0.17, help="Porcentaje reservado para test ciego si no se fijan barras (default: 0.17 ~ 1 año de 6)")
+    parser.add_argument("--holdout-pct", type=float, default=0.167, help="Porcentaje reservado para test ciego OOS (default: 0.167 ~ 1 año de 6)")
     args = parser.parse_args()
 
     check_dependencies()
 
     print("=" * 80)
-    print("🏛️ INICIANDO ENTRENAMIENTO CUANTITATIVO: GOLD AI SCALPER (XAUUSD)")
+    print(f"🏛️ INICIANDO ENTRENAMIENTO CUANTITATIVO: GOLD AI SCALPER ({args.timeframe.upper()})")
     print("=" * 80)
 
-    # 1. Carga de datos
-    df_raw = load_and_clean_data(args.csv, max_bars=args.bars)
+    # 1. Carga de datos 1M y Resample a 5M
+    df_raw_1m = load_and_clean_data(args.csv, max_bars=args.bars)
+    df_raw = resample_to_timeframe(df_raw_1m, timeframe=args.timeframe)
 
     # 2. Generación de Features
     df_features = calculate_features(df_raw)
@@ -660,7 +683,7 @@ def main():
     )
 
     # 5. Exportar artefactos de producción
-    export_trained_pipeline(res_buy, res_sell, tp_mult=args.tp_mult, sl_mult=args.sl_mult, hold_bars=args.hold_bars)
+    export_trained_pipeline(res_buy, res_sell, timeframe=args.timeframe, tp_mult=args.tp_mult, sl_mult=args.sl_mult, hold_bars=args.hold_bars)
 
     print("\n" + "=" * 80)
     print("🎉 PIPELINE DE INTELIGENCIA ARTIFICIAL COMPLETADO EXITOSAMENTE")

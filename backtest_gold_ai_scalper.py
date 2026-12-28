@@ -27,7 +27,7 @@ try:
 except ImportError:
     HAS_JOBLIB = False
 
-from train_gold_ai_scalper import calculate_features, load_and_clean_data
+from train_gold_ai_scalper import calculate_features, load_and_clean_data, resample_to_timeframe
 
 
 def run_ai_backtest(
@@ -77,8 +77,10 @@ def run_ai_backtest(
     print(f"[Modelos] ✓ Modelos cargados exitosamente desde {buy_model_path} y {sell_model_path}")
 
     # Cargar y preparar datos
+    tf = cfg.get("timeframe", "5min")
     df_raw = load_and_clean_data(csv_path, max_bars=bars)
-    df = calculate_features(df_raw)
+    df_tf = resample_to_timeframe(df_raw, timeframe=tf)
+    df = calculate_features(df_tf)
 
     n = len(df)
     X = df[feature_cols].values

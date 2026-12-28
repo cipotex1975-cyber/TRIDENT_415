@@ -58,11 +58,17 @@ def run_ai_backtest(
     tp_mult = cfg["risk_parameters"]["tp_atr_mult"]
     sl_mult = cfg["risk_parameters"]["sl_atr_mult"]
     max_hold = cfg["risk_parameters"]["max_holding_bars_m1"]
+    
+    event_cfg = cfg.get("event_filters", {})
+    min_hour = event_cfg.get("min_hour_utc", 7)
+    max_hour = event_cfg.get("max_hour_utc", 19)
+    min_rvol = event_cfg.get("min_rvol", 1.05)
 
     print("=" * 80)
     print("🏛️ INICIANDO BACKTEST CUANTITATIVO: GOLD AI SCALPER (XAUUSD)")
     print(f"   Configuración: {config_path} | Umbral BUY: Tau >= {tau_buy:.2f} | Umbral SELL: Tau >= {tau_sell:.2f}")
     print(f"   Fricción: Spread = {spread_pips} pips ($0.{int(spread_pips*10):02d}) | TP: {tp_mult}x ATR | SL: {sl_mult}x ATR")
+    print(f"   Filtros: Sesión {min_hour:02d}:00 a {max_hour:02d}:00 UTC | Min RVOL: {min_rvol}")
     print("=" * 80)
 
     # Cargar modelos
@@ -81,6 +87,10 @@ def run_ai_backtest(
     lows = df["low"].values
     atrs = df["atr_14"].values
     dts = df["datetime"].values
+    hours = df["datetime"].dt.hour.values
+    rvols = df["feat_rvol"].values
+    vol_ratios = df["feat_volatility_ratio"].values
+    body_ratios = df["feat_body_ratio"].values
 
     # Predecir probabilidades
     print("[Inferencia] Evaluando probabilidades vela a vela con la IA...")
@@ -96,6 +106,12 @@ def run_ai_backtest(
     for i in range(100, n - max_hold):
         if cooldown > 0:
             cooldown -= 1
+            continue
+
+        # Filtro de Sesión y Evento
+        if hours[i] < min_hour or hours[i] >= max_hour:
+            continue
+        if (rvols[i] < min_rvol and vol_ratios[i] < 0.85) or body_ratios[i] < 0.35:
             continue
 
         p_buy = probs_buy[i]

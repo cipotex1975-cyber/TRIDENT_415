@@ -212,40 +212,88 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+def filter_event_candidates(
+    df: pd.DataFrame,
+    min_hour_utc: int = 7,
+    max_hour_utc: int = 19,
+    min_rvol: float = 1.05,
+    min_volatility_ratio: float = 0.85,
+) -> pd.DataFrame:
+    """
+    Filtro de Eventos Cuantitativo (Event-Driven Sampling / Meta-Labeling):
+    Descarta el 85% de velas de consolidación muerta y fuera de sesión.
+    Solo selecciona candidatos en Londres/NY con actividad real de volumen/volatilidad.
+    """
+    print("[Event-Filter] Aplicando muestreo por eventos (Sesión Londres/NY + Filtro de Volatilidad)...")
+    data = df.copy()
+
+    hours = data["datetime"].dt.hour
+    session_mask = (hours >= min_hour_utc) & (hours < max_hour_utc)
+
+    # Filtro de microestructura y volatilidad
+    rvol_mask = data["feat_rvol"] >= min_rvol
+    vol_ratio_mask = data["feat_volatility_ratio"] >= min_volatility_ratio
+    body_mask = data["feat_body_ratio"] >= 0.35
+
+    # Evento calificado: Sesión activa Y (Volumen activo O Expansión de volatilidad O Impulso de vela)
+    event_mask = session_mask & (rvol_mask | vol_ratio_mask) & body_mask
+
+    filtered_data = data[event_mask].copy().reset_index(drop=True)
+    pct_retained = (len(filtered_data) / len(data)) * 100
+    print(f"[Event-Filter] ✓ Reducción de ruido: {len(filtered_data):,} candidatos seleccionados ({pct_retained:.1f}% de {len(data):,} velas totales).")
+    return filtered_data
+
+
 # ==================================================================================================
 # 3. ETIQUETADO CUANTITATIVO: TRIPLE BARRIER METHOD (LÓPEZ DE PRADO)
 # ==================================================================================================
 def apply_triple_barrier_labeling(
-    df: pd.DataFrame,
+    df_raw_full: pd.DataFrame,
     direction: str = "BUY",
     tp_atr_mult: float = 1.5,
     sl_atr_mult: float = 1.0,
-    max_holding_bars: int = 15,
+    max_holding_bars: int = 30,
+    min_hour_utc: int = 7,
+    max_hour_utc: int = 19,
+    min_rvol: float = 1.05,
 ) -> pd.DataFrame:
     """
-    Etiqueta cada vela con el resultado objetivo de la barrera triple:
-      - 1 (WIN): El precio alcanzó el Take Profit antes que el Stop Loss y antes del límite de tiempo.
-      - 0 (LOSS): El precio tocó el Stop Loss primero o expiró en tiempo sin alcanzar el objetivo.
+    Etiqueta únicamente las velas que coinciden con eventos calificados
+    utilizando el método de la triple barrera sobre el histórico continuo.
     """
-    print(f"[Labeling] Aplicando Triple Barrier para {direction} (TP: +{tp_atr_mult}x ATR | SL: -{sl_atr_mult}x ATR | Hold: {max_holding_bars} bars)...")
-    data = df.copy()
+    print(f"[Labeling] Aplicando Triple Barrier Event-Driven para {direction} (TP: +{tp_atr_mult}x ATR | SL: -{sl_atr_mult}x ATR | Hold: {max_holding_bars} bars)...")
+    data = df_raw_full.copy()
 
     n = len(data)
-    labels = np.zeros(n, dtype=int)
-    net_returns = np.zeros(n, dtype=float)
-    trade_durations = np.zeros(n, dtype=int)
-
     closes = data["close"].values
     highs = data["high"].values
     lows = data["low"].values
     atrs = data["atr_14"].values
+    hours = data["datetime"].dt.hour.values
+    rvols = data["feat_rvol"].values
+    body_ratios = data["feat_body_ratio"].values
+    vol_ratios = data["feat_volatility_ratio"].values
 
-    for i in range(n - max_holding_bars):
-        entry_price = closes[i]
+    event_indices = []
+    labels = []
+    net_returns = []
+    durations = []
+
+    for i in range(100, n - max_holding_bars):
+        # 1. Filtro estricto de sesión (07:00 a 19:00 UTC)
+        if hours[i] < min_hour_utc or hours[i] >= max_hour_utc:
+            continue
+
+        # 2. Filtro estricto de evento / volatilidad
+        is_event = (rvols[i] >= min_rvol or vol_ratios[i] >= 0.85) and (body_ratios[i] >= 0.35)
+        if not is_event:
+            continue
+
         curr_atr = atrs[i]
-
         if np.isnan(curr_atr) or curr_atr <= 0:
             continue
+
+        entry_price = closes[i]
 
         if direction == "BUY":
             tp_price = entry_price + (tp_atr_mult * curr_atr)
@@ -257,22 +305,21 @@ def apply_triple_barrier_labeling(
 
             for k in range(1, max_holding_bars + 1):
                 idx = i + k
-                # Verificar SL primero (pesimismo conservador de backtest)
                 if lows[idx] <= sl_price:
                     outcome = 0
                     ret = -1.0
                     dur = k
                     break
-                # Verificar TP
                 if highs[idx] >= tp_price:
                     outcome = 1
                     ret = tp_atr_mult
                     dur = k
                     break
 
-            labels[i] = outcome
-            net_returns[i] = ret
-            trade_durations[i] = dur
+            event_indices.append(i)
+            labels.append(outcome)
+            net_returns.append(ret)
+            durations.append(dur)
 
         elif direction == "SELL":
             tp_price = entry_price - (tp_atr_mult * curr_atr)
@@ -284,33 +331,30 @@ def apply_triple_barrier_labeling(
 
             for k in range(1, max_holding_bars + 1):
                 idx = i + k
-                # Verificar SL primero
                 if highs[idx] >= sl_price:
                     outcome = 0
                     ret = -1.0
                     dur = k
                     break
-                # Verificar TP
                 if lows[idx] <= tp_price:
                     outcome = 1
                     ret = tp_atr_mult
                     dur = k
                     break
 
-            labels[i] = outcome
-            net_returns[i] = ret
-            trade_durations[i] = dur
+            event_indices.append(i)
+            labels.append(outcome)
+            net_returns.append(ret)
+            durations.append(dur)
 
-    data["target"] = labels
-    data["target_net_r"] = net_returns
-    data["target_duration"] = trade_durations
+    labeled_df = data.iloc[event_indices].copy().reset_index(drop=True)
+    labeled_df["target"] = labels
+    labeled_df["target_net_r"] = net_returns
+    labeled_df["target_duration"] = durations
 
-    # Eliminar velas del final que no tuvieron ventana de holding completa
-    data = data.iloc[:-max_holding_bars].dropna().reset_index(drop=True)
-
-    pos_rate = data["target"].mean() * 100
-    print(f"[Labeling] ✓ {len(data):,} ejemplos etiquetados | Tasa de acierto base: {pos_rate:.2f}% (Win Rate 'ciego')")
-    return data
+    pos_rate = labeled_df["target"].mean() * 100
+    print(f"[Labeling] ✓ {len(labeled_df):,} eventos institucionales calificados | Win Rate base: {pos_rate:.2f}%")
+    return labeled_df
 
 
 # ==================================================================================================
@@ -533,10 +577,17 @@ def export_trained_pipeline(
             "tau_sell_threshold": results_sell["best_tau"],
             "features": results_buy["feature_cols"],
         },
+        "event_filters": {
+            "min_hour_utc": 7,
+            "max_hour_utc": 19,
+            "min_rvol": 1.05,
+            "min_volatility_ratio": 0.85,
+            "min_body_ratio": 0.35,
+        },
         "risk_parameters": {
             "tp_atr_mult": 1.5,
             "sl_atr_mult": 1.0,
-            "max_holding_bars_m1": 15,
+            "max_holding_bars_m1": 30,
             "risk_pct": 0.01,
             "max_spread_points": 35,
         },

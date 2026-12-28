@@ -644,6 +644,7 @@ def main():
     parser.add_argument("--tp-mult", type=float, default=1.8, help="Multiplicador ATR de Take Profit (default: 1.8)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
     parser.add_argument("--session-only", action="store_true", default=True, help="Filtrar eventos exclusivamente a sesiones Londres/NY (default: True)")
+    parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (default: None)")
     parser.add_argument("--holdout-pct", type=float, default=0.167, help="Porcentaje reservado para test ciego OOS (default: 0.167 ~ 1 año de 6)")
     args = parser.parse_args()
 

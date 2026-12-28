@@ -42,7 +42,7 @@ import pandas as pd
 try:
     import lightgbm as lgb
     HAS_LIGHTGBM = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_LIGHTGBM = False
 
 try:
@@ -50,7 +50,7 @@ try:
     from sklearn.metrics import roc_auc_score, precision_score, recall_score, brier_score_loss, classification_report
     import joblib
     HAS_SKLEARN = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_SKLEARN = False
 
 try:

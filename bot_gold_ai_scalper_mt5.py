@@ -44,35 +44,35 @@ load_dotenv()
 try:
     from bot_logger import BotLogger
     HAS_BOT_LOGGER = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_BOT_LOGGER = False
 
 # Integración del Filtro de Noticias y Spread
 try:
     from news_filter import EconomicCalendar, is_spread_acceptable
     HAS_NEWS_FILTER = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_NEWS_FILTER = False
 
 # Importar funciones de Feature Engineering del Pipeline
 try:
     from train_gold_ai_scalper import calculate_features
     HAS_TRAIN_FEATURES = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_TRAIN_FEATURES = False
 
 # Scikit-Learn / Joblib para inferencia de modelos
 try:
     import joblib
     HAS_JOBLIB = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_JOBLIB = False
 
 # MetaTrader 5 API
 try:
     import MetaTrader5 as mt5
     HAS_MT5 = True
-except ImportError:
+except (ImportError, OSError, FileNotFoundError, Exception):
     HAS_MT5 = False
 
 

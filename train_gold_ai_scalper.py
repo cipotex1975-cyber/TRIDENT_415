@@ -432,28 +432,30 @@ def train_and_evaluate_model(
     print(f"[Métricas OOS] ROC-AUC: {auc_score:.4f} | Brier Score: {brier:.4f}")
 
     # =========================================================================
-    # OPTIMIZACIÓN DE UMBRAL DE DECISIÓN PROBABILÍSTICO (TAU) EN VALIDACIÓN
+    # OPTIMIZACIÓN DE UMBRAL DE DECISIÓN PROBABILÍSTICO (TAU) POR PERCENTILES
     # =========================================================================
     val_probs = model.predict_proba(X_val)[:, 1]
     
     # Base rate en validación para calcular breakeven de probabilidad
     base_rate_val = float(np.mean(y_val))
     breakeven_p = sl_mult / (sl_mult + tp_mult)
-    print(f"[Optimización] Base rate Val: {base_rate_val*100:.1f}% | Breakeven teórico: {breakeven_p*100:.1f}%")
+    print(f"[Optimización] Base rate Val: {base_rate_val*100:.1f}% | Breakeven teórico (1:{tp_mult}): {breakeven_p*100:.1f}%")
 
-    best_tau = 0.50
+    best_tau = float(np.median(val_probs))
     best_score = -999.0
     best_val_pf = 0.0
     best_trades_val = 0
-    max_allowed_trades = max(30, int(len(y_val) * 0.08))  # Máximo 8% de velas para evitar sobre-operación
+    max_allowed_trades = max(30, int(len(y_val) * 0.06))  # Máximo 6% de velas para evitar sobre-operación
 
-    # Exploración de rango de alta convicción (Tau >= 0.46)
-    tau_grid = np.arange(0.46, 0.65, 0.01)
+    # Exploración de rango adaptativo basado en percentiles empíricos (Top 85% al 99.8%)
+    percentiles = np.linspace(85.0, 99.8, 50)
+    tau_grid = np.unique(np.percentile(val_probs, percentiles))
+    tau_grid = np.sort(tau_grid)
 
     for tau in tau_grid:
         signals = (val_probs >= tau).astype(int)
         trades_count = int(np.sum(signals))
-        if trades_count < 25 or trades_count > max_allowed_trades:
+        if trades_count < 20 or trades_count > max_allowed_trades:
             continue
 
         wins = np.sum((signals == 1) & (y_val == 1))
@@ -471,12 +473,12 @@ def train_and_evaluate_model(
             best_val_pf = float(pf)
             best_trades_val = trades_count
 
-    # Si ningún tau alcanzó PF >= 1.20 con suficientes trades, buscar el mejor PF con convicción
+    # Si ningún tau alcanzó PF >= 1.20, seleccionar el mejor PF con al menos 20 trades
     if best_val_pf == 0.0:
         for tau in tau_grid:
             signals = (val_probs >= tau).astype(int)
             trades_count = int(np.sum(signals))
-            if trades_count < 20 or trades_count > max_allowed_trades:
+            if trades_count < 15 or trades_count > max_allowed_trades:
                 continue
             wins = np.sum((signals == 1) & (y_val == 1))
             losses = np.sum((signals == 1) & (y_val == 0))
@@ -488,11 +490,7 @@ def train_and_evaluate_model(
                 best_tau = float(tau)
                 best_trades_val = trades_count
 
-    # Fallback seguro a Tau 0.50 si la optimización fue inconclusa
-    if best_val_pf == 0.0:
-        best_tau = 0.50
-
-    print(f"[Optimización] ✓ Umbral óptimo calibrado: Tau >= {best_tau:.2f} ({best_trades_val} trades en Val | PF: {best_val_pf:.2f})")
+    print(f"[Optimización] ✓ Umbral óptimo calibrado: Tau >= {best_tau:.3f} ({best_trades_val} trades en Val | PF: {best_val_pf:.2f})")
 
     # =========================================================================
     # EVALUACIÓN FINAL EN MUESTRA FUERA DE TIEMPO (OUT-OF-SAMPLE TEST)
@@ -553,6 +551,9 @@ def train_and_evaluate_model(
 def export_trained_pipeline(
     results_buy: Dict[str, Any],
     results_sell: Dict[str, Any],
+    tp_mult: float = 1.8,
+    sl_mult: float = 1.0,
+    hold_bars: int = 35,
     output_dir: str = "models",
     config_path: str = "config_gold_ai_scalper.json",
 ):
@@ -574,8 +575,8 @@ def export_trained_pipeline(
         "models": {
             "buy_model_path": buy_model_file,
             "sell_model_path": sell_model_file,
-            "tau_buy_threshold": results_buy["best_tau"],
-            "tau_sell_threshold": results_sell["best_tau"],
+            "tau_buy_threshold": round(float(results_buy["best_tau"]), 4),
+            "tau_sell_threshold": round(float(results_sell["best_tau"]), 4),
             "features": results_buy["feature_cols"],
         },
         "event_filters": {
@@ -586,9 +587,9 @@ def export_trained_pipeline(
             "min_body_ratio": 0.35,
         },
         "risk_parameters": {
-            "tp_atr_mult": 1.5,
-            "sl_atr_mult": 1.0,
-            "max_holding_bars_m1": 30,
+            "tp_atr_mult": tp_mult,
+            "sl_atr_mult": sl_mult,
+            "max_holding_bars_m1": hold_bars,
             "risk_pct": 0.01,
             "max_spread_points": 35,
         },
@@ -616,9 +617,9 @@ def main():
     parser = argparse.ArgumentParser(description="Pipeline de Entrenamiento IA: GOLD (XAUUSD) Scalper")
     parser.add_argument("--csv", type=str, default=r"data\GOLD_1min_3y.csv", help="Ruta al archivo CSV 1M")
     parser.add_argument("--bars", type=int, default=120000, help="Cantidad de velas para entrenamiento (default: 120,000)")
-    parser.add_argument("--tp-mult", type=float, default=1.5, help="Multiplicador ATR de Take Profit (default: 1.5)")
+    parser.add_argument("--tp-mult", type=float, default=1.8, help="Multiplicador ATR de Take Profit (default: 1.8)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
-    parser.add_argument("--hold-bars", type=int, default=30, help="Límite máximo de retención en velas M1 (default: 30)")
+    parser.add_argument("--hold-bars", type=int, default=35, help="Límite máximo de retención en velas M1 (default: 35)")
     parser.add_argument("--session-only", action="store_true", default=True, help="Filtrar eventos exclusivamente a sesiones Londres/NY (default: True)")
     parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (ej. 360,000 para 1 año)")
     parser.add_argument("--holdout-pct", type=float, default=0.17, help="Porcentaje reservado para test ciego si no se fijan barras (default: 0.17 ~ 1 año de 6)")
@@ -659,7 +660,7 @@ def main():
     )
 
     # 5. Exportar artefactos de producción
-    export_trained_pipeline(res_buy, res_sell)
+    export_trained_pipeline(res_buy, res_sell, tp_mult=args.tp_mult, sl_mult=args.sl_mult, hold_bars=args.hold_bars)
 
     print("\n" + "=" * 80)
     print("🎉 PIPELINE DE INTELIGENCIA ARTIFICIAL COMPLETADO EXITOSAMENTE")

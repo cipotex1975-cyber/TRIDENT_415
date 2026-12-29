@@ -234,6 +234,20 @@ def run_ai_backtest(
     drawdown = peak - equity
     max_dd = drawdown.max()
 
+    # Cálculo de Sharpe y Sortino Ratio
+    rets = df_trades["net_r"].values
+    if total_trades > 1:
+        mean_r = np.mean(rets)
+        std_r = np.std(rets, ddof=1)
+        downside_r = np.minimum(rets, 0.0)
+        downside_std = np.sqrt(np.mean(downside_r ** 2))
+        ann_factor = np.sqrt(min(252, total_trades))
+        sharpe_ratio = float(mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0
+        sortino_ratio = float(mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0)
+    else:
+        sharpe_ratio = 0.0
+        sortino_ratio = 0.0
+
     print("\n" + "=" * 80)
     print("📊 REPORTE DE DESEMPEÑO: GOLD SCALPER IA CON FRICCIÓN REAL")
     print("=" * 80)
@@ -243,6 +257,8 @@ def run_ai_backtest(
     print(f"  • Profit Factor (PF)   : {profit_factor:.2f}")
     print(f"  • Retorno Neto Total   : {total_net_r:+.2f} R")
     print(f"  • Max Drawdown         : {max_dd:.2f} R")
+    print(f"  • Sharpe Ratio (An.)   : {sharpe_ratio:.2f}")
+    print(f"  • Sortino Ratio (An.)  : {sortino_ratio:.2f}")
     print(f"  • Retorno Medio / Trade: {df_trades['net_r'].mean():+.3f} R")
     print("=" * 80)
 

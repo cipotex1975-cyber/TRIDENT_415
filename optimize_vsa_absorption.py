@@ -112,6 +112,8 @@ def _eval_combination(params: Tuple) -> Dict[str, Any]:
         "net_r": net_r,
         "return_pct": ret_pct,
         "max_drawdown_pct": max_dd,
+        "sharpe_ratio": metrics.get("sharpe_ratio", 0.0),
+        "sortino_ratio": metrics.get("sortino_ratio", 0.0),
         "avg_duration": metrics.get("avg_duration", 0.0),
         "score": round(score, 3)
     }
@@ -267,6 +269,8 @@ def optimize_symbol(
             "net_r": float(best["net_r"]),
             "return_pct": float(best["return_pct"]),
             "max_drawdown_pct": float(best["max_drawdown_pct"]),
+            "sharpe_ratio": float(best.get("sharpe_ratio", 0.0)),
+            "sortino_ratio": float(best.get("sortino_ratio", 0.0)),
             "avg_duration_min": float(best["avg_duration"]),
             "score": float(best["score"]),
             "bars_evaluated": bars

@@ -444,6 +444,21 @@ def print_judas_summary(trades: List[Dict[str, Any]], initial_capital: float, fi
         dd = (peak - cap) / peak * 100.0
         if dd > max_dd: max_dd = dd
 
+    # Cálculo de Sharpe y Sortino Ratio
+    pnl_r_list = [t["pnl_r"] for t in trades]
+    if total > 1:
+        mean_r = sum(pnl_r_list) / total
+        variance = sum((r - mean_r) ** 2 for r in pnl_r_list) / (total - 1)
+        std_r = math.sqrt(variance)
+        downside_sum_sq = sum(min(r, 0.0) ** 2 for r in pnl_r_list)
+        downside_std = math.sqrt(downside_sum_sq / total)
+        ann_factor = math.sqrt(min(252, total))
+        sharpe = (mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0
+        sortino = (mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     # Guardar bitácora CSV
     trades_path = f"results/trades_judas_{sym_clean}.csv"
     with open(trades_path, "w", newline="", encoding="utf-8") as f:
@@ -461,6 +476,8 @@ def print_judas_summary(trades: List[Dict[str, Any]], initial_capital: float, fi
         f"Profit Factor     : {profit_factor:.2f}",
         f"Resultado Neto (R): {net_r:+.1f}R",
         f"Max Drawdown      : {max_dd:.2f}%",
+        f"Sharpe Ratio (An.): {sharpe:.2f}",
+        f"Sortino Ratio(An.): {sortino:.2f}",
         f"Capital Inicial   : ${initial_capital:,.2f}",
         f"Capital Final     : ${final_capital:,.2f} ({ret_pct:+.2f}%)",
         "=" * 60,

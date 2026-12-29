@@ -106,6 +106,21 @@ def evaluate_combo(params):
     calmar_ratio = ret_pct / max(max_dd, 1.0)
     score = calmar_ratio * min(pf, 3.0) * trade_factor
 
+    # Sharpe y Sortino Ratio
+    pnl_r_list = [t["pnl_r"] for t in trades]
+    if trades_count > 1:
+        mean_r = sum(pnl_r_list) / trades_count
+        variance = sum((r - mean_r) ** 2 for r in pnl_r_list) / (trades_count - 1)
+        std_r = math.sqrt(variance)
+        downside_sum_sq = sum(min(r, 0.0) ** 2 for r in pnl_r_list)
+        downside_std = math.sqrt(downside_sum_sq / trades_count)
+        ann_factor = math.sqrt(min(252, trades_count))
+        sharpe = round((mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0, 2)
+        sortino = round((mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0), 2)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     return {
         "rr": rr,
         "target_mode": target_mode,
@@ -121,6 +136,8 @@ def evaluate_combo(params):
         "net_r": net_r,
         "return_pct": ret_pct,
         "max_dd": max_dd,
+        "sharpe": sharpe,
+        "sortino": sortino,
         "score": score
     }
 
@@ -441,11 +458,11 @@ def main():
     valid_results.sort(key=lambda x: x["score"], reverse=True)
 
     # 3. Mostrar Top 10
-    print("\n" + "=" * 105)
+    print("\n" + "=" * 120)
     print(f"   TOP 10 MEJORES CONFIGURACIONES JUDAS SWING ({args.symbol})")
-    print("=" * 105)
-    print(f"{'#':<3} {'Target':<10} {'Entrada':<12} {'Sweep Min/Max':<15} {'SL Buffer':<10} {'Trades':<8} {'WR':<8} {'PF':<7} {'Retorno':<10} {'MaxDD':<8} {'Score':<7}")
-    print("-" * 105)
+    print("=" * 120)
+    print(f"{'#':<3} {'Target':<10} {'Entrada':<12} {'Sweep Min/Max':<15} {'SL Buffer':<10} {'Trades':<8} {'WR':<8} {'PF':<7} {'Sharpe':<8} {'Sortino':<8} {'Retorno':<10} {'MaxDD':<8} {'Score':<7}")
+    print("-" * 120)
 
     for idx in range(min(10, len(valid_results))):
         row = valid_results[idx]
@@ -454,9 +471,11 @@ def main():
         sweep_str = f"{row['min_sweep']} / {row['max_sweep']}"
         sl_str = f"{row['sl_mult']} ATR"
         print(f"{idx+1:<3} {target_str:<10} {entry_str:<12} {sweep_str:<15} {sl_str:<10} "
-              f"{int(row['trades']):<8} {row['win_rate']:>5.1f}%   {row['pf']:>5.2f} {row['return_pct']:>+7.2f}%  "
+              f"{int(row['trades']):<8} {row['win_rate']:>5.1f}%   {row['pf']:>5.2f} "
+              f"{row.get('sharpe', 0.0):>6.2f}  {row.get('sortino', 0.0):>6.2f}   "
+              f"{row['return_pct']:>+7.2f}%  "
               f"{row['max_dd']:>5.2f}% {row['score']:>6.1f}")
-    print("=" * 105)
+    print("=" * 120)
 
     # 4. Generar Reporte HTML
     print("\n[3/3] Generando reporte interactivo HTML...")

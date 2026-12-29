@@ -272,6 +272,20 @@ def calculate_trading_metrics(
     avg_loss_cash = abs(float(df_trades[df_trades["result"] == "LOSS"]["pnl_cash"].mean())) if losses > 0 else 0.0
     avg_duration = float(df_trades["duration_m1"].mean()) if "duration_m1" in df_trades.columns else 0.0
 
+    # Sharpe y Sortino Ratio
+    rets = df_trades["pnl_r"].values
+    if total > 1:
+        mean_r = np.mean(rets)
+        std_r = np.std(rets, ddof=1)
+        downside_r = np.minimum(rets, 0.0)
+        downside_std = np.sqrt(np.mean(downside_r ** 2))
+        ann_factor = np.sqrt(min(252, total))
+        sharpe = round(float(mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0, 2)
+        sortino = round(float(mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0), 2)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     return {
         "total_trades": total,
         "wins": wins,
@@ -281,6 +295,8 @@ def calculate_trading_metrics(
         "net_r": round(net_r, 2),
         "return_pct": round(ret_pct, 2),
         "max_drawdown_pct": round(max_dd_pct, 2),
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
         "avg_win_cash": round(avg_win_cash, 2),
         "avg_loss_cash": round(avg_loss_cash, 2),
         "avg_duration": round(avg_duration, 1),
@@ -814,6 +830,20 @@ def print_and_save_report(
     avg_loss_cash = abs(df_trades[df_trades["result"] == "LOSS"]["pnl_cash"].mean()) if losses > 0 else 0.0
     avg_duration = df_trades["duration_m1"].mean() if "duration_m1" in df_trades.columns else 0.0
 
+    # Sharpe y Sortino Ratio
+    rets = df_trades["pnl_r"].values
+    if total > 1:
+        mean_r = np.mean(rets)
+        std_r = np.std(rets, ddof=1)
+        downside_r = np.minimum(rets, 0.0)
+        downside_std = np.sqrt(np.mean(downside_r ** 2))
+        ann_factor = np.sqrt(min(252, total))
+        sharpe = round(float(mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0, 2)
+        sortino = round(float(mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0), 2)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     report_lines = [
         "=" * 65,
         f"   🏛️ REPORTE ESTRATEGIA VSA-ABSORPTION 151 — {symbol.upper()}",
@@ -828,6 +858,8 @@ def print_and_save_report(
         f"Capital Inicial         : ${initial_capital:,.2f} USD",
         f"Capital Final           : ${final_capital:,.2f} USD",
         f"Max Drawdown            : {max_dd_pct:.2f}%",
+        f"Sharpe Ratio (An.)      : {sharpe:.2f}",
+        f"Sortino Ratio (An.)     : {sortino:.2f}",
         f"Ganancia Promedio       : +${avg_win_cash:.2f} USD",
         f"Pérdida Promedio        : -${avg_loss_cash:.2f} USD",
         f"Duración Media por Trade: {avg_duration:.1f} minutos",

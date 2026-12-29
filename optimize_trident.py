@@ -89,6 +89,8 @@ def _eval_combination(params: Tuple) -> Dict[str, Any]:
         "net_r": net_r,
         "return_pct": stats.get("return_pct", 0.0),
         "max_drawdown_pct": max_dd,
+        "sharpe_ratio": stats.get("sharpe_ratio", 0.0),
+        "sortino_ratio": stats.get("sortino_ratio", 0.0),
         "trades_per_month": stats.get("trades_per_month", 0.0),
         "score": round(score, 3),
     }

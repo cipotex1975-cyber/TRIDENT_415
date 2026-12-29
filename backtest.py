@@ -522,6 +522,21 @@ def run_trident_simulation(
     months = total_days / 30.416
     trades_per_month = total_trades / months if months > 0 else 0.0
 
+    # Sharpe y Sortino Ratio
+    pnl_r_list = [t["r_result"] for t in trades]
+    if total_trades > 1:
+        mean_r = sum(pnl_r_list) / total_trades
+        variance = sum((r - mean_r) ** 2 for r in pnl_r_list) / (total_trades - 1)
+        std_r = math.sqrt(variance)
+        downside_sum_sq = sum(min(r, 0.0) ** 2 for r in pnl_r_list)
+        downside_std = math.sqrt(downside_sum_sq / total_trades)
+        ann_factor = math.sqrt(min(252, total_trades))
+        sharpe = round((mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0, 2)
+        sortino = round((mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0), 2)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     stats = {
         "symbol": symbol,
         "start_date": str(start_dt),
@@ -540,6 +555,8 @@ def run_trident_simulation(
         "final_capital": round(curr_cap, 2),
         "return_pct": round((curr_cap - capital) / capital * 100.0, 2),
         "max_drawdown_pct": round(max_dd_pct, 2),
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
         "trades_per_month": round(trades_per_month, 2),
     }
 
@@ -770,6 +787,21 @@ def main():
         monthly_trades = total_p_trades / (args.months if args.months else 12.0)
         avg_monthly_ret = p_ret_pct / (args.months if args.months else 12.0)
 
+        # Sharpe y Sortino Global
+        p_r_list = [t["r_result"] for t in all_trades_sorted]
+        if total_p_trades > 1:
+            p_mean = sum(p_r_list) / total_p_trades
+            p_var = sum((r - p_mean) ** 2 for r in p_r_list) / (total_p_trades - 1)
+            p_std = math.sqrt(p_var)
+            p_down_sq = sum(min(r, 0.0) ** 2 for r in p_r_list)
+            p_down_std = math.sqrt(p_down_sq / total_p_trades)
+            p_ann = math.sqrt(min(252, total_p_trades))
+            p_sharpe = (p_mean / p_std * p_ann) if p_std > 1e-8 else 0.0
+            p_sortino = (p_mean / p_down_std * p_ann) if p_down_std > 1e-8 else (99.0 if p_mean > 0 else 0.0)
+        else:
+            p_sharpe = 0.0
+            p_sortino = 0.0
+
         print("\n" + "=" * 90)
         print(f"📊 RESUMEN GLOBAL DEL PORTAFOLIO CONSOLIDADO ({args.months} MESES)")
         print(f"   Activos: {', '.join(args.symbols)} | Capital Inicial: ${args.capital:,.2f} | Riesgo/Trade: {args.risk*100:.1f}%")
@@ -780,6 +812,8 @@ def main():
         print(f"  • Ganancia Neta en R     : {p_net_r:+.1f} R")
         print(f"  • Capital Final          : ${p_cap:,.2f} ({p_ret_pct:+.2f}%)")
         print(f"  • Máximo Drawdown Global : {p_max_dd:.2f}%")
+        print(f"  • Sharpe Ratio Global    : {p_sharpe:.2f}")
+        print(f"  • Sortino Ratio Global   : {p_sortino:.2f}")
         print(f"  • Frecuencia Operativa   : {monthly_trades:.1f} trades/mes (~{monthly_trades/4:.1f} trades por semana)")
         print(f"  • Retorno Mensual Prom.  : {avg_monthly_ret:+.2f}% / mes")
         print("=" * 90)

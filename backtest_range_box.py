@@ -580,12 +580,28 @@ def _compute_metrics(trades: List[Dict[str, Any]], df_1h: pd.DataFrame) -> Dict[
 
     trades_per_month = total_trades / months
 
+    # Sharpe y Sortino Ratio
+    rets = [t["net_r"] for t in trades]
+    if total_trades > 1:
+        mean_r = np.mean(rets)
+        std_r = np.std(rets, ddof=1)
+        downside_r = np.minimum(rets, 0.0)
+        downside_std = np.sqrt(np.mean(downside_r ** 2))
+        ann_factor = np.sqrt(min(252, total_trades))
+        sharpe = round(float(mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0, 2)
+        sortino = round(float(mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0), 2)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     return {
         "trades": total_trades,
         "win_rate": round(wr, 1),
         "profit_factor": round(pf, 2),
         "net_r": round(net_r, 2),
         "max_drawdown_pct": round(max_dd, 1),
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
         "trades_per_month": round(trades_per_month, 2),
         "months_evaluated": round(months, 1),
     }
@@ -626,6 +642,8 @@ def main():
     print(f"Profit Factor       : {stats['profit_factor']}")
     print(f"Retorno Neto        : {stats['net_r']:+} R")
     print(f"Max Drawdown        : {stats['max_drawdown_pct']} R")
+    print(f"Sharpe Ratio (An.)  : {stats.get('sharpe_ratio', 0.0)}")
+    print(f"Sortino Ratio (An.) : {stats.get('sortino_ratio', 0.0)}")
     print(f"Frecuencia Mensual  : {stats['trades_per_month']} trades/mes")
     print("=" * 65)
 

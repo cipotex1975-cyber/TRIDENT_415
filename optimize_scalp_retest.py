@@ -113,6 +113,20 @@ def evaluate_combination(params):
 
     calmar = (return_pct / max_dd) if max_dd > 0 else 0.0
 
+    # Sharpe y Sortino Ratio
+    rets = df_trades["pnl_r"].values
+    if total_trades > 1:
+        mean_r = np.mean(rets)
+        std_r = np.std(rets, ddof=1)
+        downside_r = np.minimum(rets, 0.0)
+        downside_std = np.sqrt(np.mean(downside_r ** 2))
+        ann_factor = np.sqrt(min(252, total_trades))
+        sharpe = round(float(mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0, 2)
+        sortino = round(float(mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0), 2)
+    else:
+        sharpe = 0.0
+        sortino = 0.0
+
     # Penalizar muestras < 30 trades para evitar sobreajuste estadístico
     penalty = 0.5 if total_trades < 30 else 1.0
     score = (profit_factor * 10.0 + return_pct - (max_dd * 0.5)) * penalty
@@ -132,6 +146,8 @@ def evaluate_combination(params):
         "return_pct": round(return_pct, 2),
         "max_dd": round(max_dd, 2),
         "calmar": round(calmar, 2),
+        "sharpe": sharpe,
+        "sortino": sortino,
         "score": round(score, 2),
     }
 

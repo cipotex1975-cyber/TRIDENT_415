@@ -536,7 +536,7 @@ def train_and_evaluate_model(
     oos_pf = oos_gp / oos_gl if oos_gl > 0 else oos_gp
     oos_net_r = oos_gp - oos_gl
 
-    # Cálculo de Max Drawdown en Test
+    # Cálculo de Max Drawdown, Sharpe y Sortino Ratio en Test
     if oos_trades > 0:
         indices = np.where(test_signals == 1)[0]
         trade_rets = np.where(y_test[indices] == 1, tp_mult, -sl_mult)
@@ -544,17 +544,35 @@ def train_and_evaluate_model(
         peak = np.maximum.accumulate(equity)
         drawdown = peak - equity
         max_dd = float(np.max(drawdown)) if len(drawdown) > 0 else 0.0
+
+        if oos_trades > 1:
+            mean_r = np.mean(trade_rets)
+            std_r = np.std(trade_rets, ddof=1)
+            downside_r = np.minimum(trade_rets, 0.0)
+            downside_std = np.sqrt(np.mean(downside_r ** 2))
+
+            # Factor de anualización basado en frecuencia de trades (mínimo 1)
+            ann_factor = np.sqrt(min(252, oos_trades))
+            oos_sharpe = float(mean_r / std_r * ann_factor) if std_r > 1e-8 else 0.0
+            oos_sortino = float(mean_r / downside_std * ann_factor) if downside_std > 1e-8 else (99.0 if mean_r > 0 else 0.0)
+        else:
+            oos_sharpe = 0.0
+            oos_sortino = 0.0
     else:
         max_dd = 0.0
+        oos_sharpe = 0.0
+        oos_sortino = 0.0
 
     print("\n" + "=" * 80)
     print(f"🏆 RESULTADOS OUT-OF-SAMPLE (TEST CIEGO): GOLD SCALPER IA — {direction}")
     print("=" * 80)
-    print(f"  • Operaciones OOS   : {oos_trades} trades")
-    print(f"  • Win Rate Real     : {oos_wr:.1f} % (Win Rate 'Ciego' base: {df['target'].mean()*100:.1f}%)")
-    print(f"  • Profit Factor (PF): {oos_pf:.2f}")
-    print(f"  • Retorno Neto (R)  : {oos_net_r:+.2f} R")
-    print(f"  • Max Drawdown      : {max_dd:.2f} R")
+    print(f"  • Operaciones OOS    : {oos_trades} trades")
+    print(f"  • Win Rate Real      : {oos_wr:.1f} % (Win Rate 'Ciego' base: {df['target'].mean()*100:.1f}%)")
+    print(f"  • Profit Factor (PF) : {oos_pf:.2f}")
+    print(f"  • Retorno Neto (R)   : {oos_net_r:+.2f} R")
+    print(f"  • Max Drawdown       : {max_dd:.2f} R")
+    print(f"  • Sharpe Ratio (An.) : {oos_sharpe:.2f}")
+    print(f"  • Sortino Ratio (An.): {oos_sortino:.2f}")
     print(f"  • Umbral Probabilidad: Tau >= {best_tau:.2f}")
     print("=" * 80 + "\n")
 
@@ -570,6 +588,8 @@ def train_and_evaluate_model(
             "profit_factor": round(oos_pf, 2),
             "net_r": round(oos_net_r, 2),
             "max_drawdown_r": round(max_dd, 2),
+            "sharpe_ratio": round(oos_sharpe, 2),
+            "sortino_ratio": round(oos_sortino, 2),
         },
     }
 
@@ -631,9 +651,13 @@ def export_trained_pipeline(
             "buy_pf": results_buy["oos_metrics"]["profit_factor"],
             "buy_wr": results_buy["oos_metrics"]["win_rate"],
             "buy_net_r": results_buy["oos_metrics"]["net_r"],
+            "buy_sharpe": results_buy["oos_metrics"]["sharpe_ratio"],
+            "buy_sortino": results_buy["oos_metrics"]["sortino_ratio"],
             "sell_pf": results_sell["oos_metrics"]["profit_factor"],
             "sell_wr": results_sell["oos_metrics"]["win_rate"],
             "sell_net_r": results_sell["oos_metrics"]["net_r"],
+            "sell_sharpe": results_sell["oos_metrics"]["sharpe_ratio"],
+            "sell_sortino": results_sell["oos_metrics"]["sortino_ratio"],
         },
         "trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
     }

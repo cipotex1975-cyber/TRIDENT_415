@@ -78,3 +78,6 @@ Los bots de IA (`bot_gold_ai_scalper_*.py`, `bot_btc_ai_scalper_*.py`) se entren
    - Todo trade debe calcular su lotaje exacto en función del balance/equity y el porcentaje de riesgo (`risk_pct`), respetando el `step_lot`, `min_lot` y `max_lot` del broker.
 4. **Sincronización Git:**
    - Toda mejora sustancial debe ser probada con compilación previa (`py_compile`) y sincronizada a la rama `main`.
+5. **Mantenimiento y Actualización Obligatoria de Documentación:**
+   - Siempre que se cree una nueva estrategia, se agregue un nuevo bot o script, se agreguen nuevas métricas (ej. nuevos ratios cuantitativos), o se modifiquen flujos operativos, la IA **DEBE** actualizar inmediatamente la documentación del proyecto (`AGENTS.md`, `PROJECT_CONTEXT.md`, `README.md` o el manual `.md` específico).
+   - La documentación nunca debe quedar desactualizada respecto al código en producción.

@@ -37,3 +37,4 @@ Este documento resume la arquitectura técnica del repositorio para desarrollado
 1. **Riesgo:** 1% por trade para Forex / Metales / Índices (`risk_pct = 0.01`), 3% para Bitcoin (`risk_pct = 0.03`).
 2. **Fricción Real:** Siempre incluir spread dinámico, comisiones y slippage en backtests.
 3. **Métricas Clave:** Win Rate, Profit Factor, Net R, Max Drawdown, Sharpe Ratio Anualizado, Sortino Ratio Anualizado.
+4. **Documentación Viva:** Cualquier cambio estructural, nuevo bot o nueva métrica debe documentarse de inmediato en `AGENTS.md` y manuales correspondientes.

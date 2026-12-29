@@ -21,7 +21,7 @@ if %ERRORLEVEL% EQU 0 (
 )
 
 if "%~1"=="" (
-    echo Iniciando BITCOIN AI SCALPER en Bybit (Demo / Testnet por defecto)...
+    echo Iniciando BITCOIN AI SCALPER en Bybit - Modo Testnet / Demo por defecto...
     %PY_CMD% .\bot_btc_ai_scalper_bybit.py --config config_btc_ai_scalper.json
 ) else (
     echo Ejecutando con argumentos personalizados: %*

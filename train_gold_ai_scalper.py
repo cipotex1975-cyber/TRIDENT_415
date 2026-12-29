@@ -221,8 +221,16 @@ def calculate_features(df: pd.DataFrame) -> pd.DataFrame:
     data["feat_orderflow_imbalance"] = (buyer_pressure - seller_pressure) * data["feat_rvol"]
 
     # 8. Codificación Cíclica Horaria y Filtro de Sesión (Londres / Nueva York)
-    hours = data["datetime"].dt.hour
-    minute_of_day = hours * 60 + data["datetime"].dt.minute
+    if "datetime" in data.columns:
+        dt_series = pd.to_datetime(data["datetime"])
+    elif isinstance(data.index, pd.DatetimeIndex):
+        dt_series = data.index
+    else:
+        dt_series = pd.to_datetime(data.index)
+
+    hours = dt_series.hour if hasattr(dt_series, 'hour') else dt_series.dt.hour
+    minutes = dt_series.minute if hasattr(dt_series, 'minute') else dt_series.dt.minute
+    minute_of_day = (hours * 60) + minutes
     data["feat_sin_time"] = np.sin(2 * np.pi * minute_of_day / 1440.0)
     data["feat_cos_time"] = np.cos(2 * np.pi * minute_of_day / 1440.0)
     data["feat_is_active_session"] = ((hours >= 7) & (hours < 19)).astype(float)

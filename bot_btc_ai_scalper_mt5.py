@@ -347,9 +347,9 @@ class BtcAiScalperMT5:
 
         df = pd.DataFrame(rates)
         df["datetime"] = pd.to_datetime(df["time"], unit="s", utc=True)
-        df.rename(columns={"tick_volume": "volume"}, inplace=True)
-        df.set_index("datetime", inplace=True)
-        return df[["open", "high", "low", "close", "volume"]]
+        if "tick_volume" in df.columns:
+            df["volume"] = df["tick_volume"]
+        return df[["datetime", "open", "high", "low", "close", "volume"]].copy()
 
     def calculate_lot_size(self, stop_distance: float) -> float:
         if not HAS_MT5 or self.dry_run:
@@ -622,7 +622,7 @@ class BtcAiScalperMT5:
         df = calculate_features(df_raw) if HAS_TRAIN_FEATURES else df_raw
         closed_candle = df.iloc[-2]
         current_candle = df.iloc[-1]
-        candle_time = df.index[-2]
+        candle_time = closed_candle["datetime"] if "datetime" in closed_candle else df.index[-2]
         current_price = float(current_candle["close"])
 
         new_bar = False
@@ -650,7 +650,7 @@ class BtcAiScalperMT5:
             return
 
         signal, tau = self.evaluate_inference(closed_candle)
-        atr = float(closed_candle.get("_atr", current_price * 0.005))
+        atr = float(closed_candle.get("atr_14", closed_candle.get("_atr", current_price * 0.005)))
 
         self.log(
             f"🔍 Vela 5M: {candle_time.strftime('%H:%M')} UTC | Close: ${closed_candle['close']:,.2f} | "

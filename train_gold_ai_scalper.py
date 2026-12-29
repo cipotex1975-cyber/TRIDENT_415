@@ -648,6 +648,8 @@ def main():
     parser.add_argument("--tp-mult", type=float, default=1.8, help="Multiplicador ATR de Take Profit (default: 1.8)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
     parser.add_argument("--session-only", action="store_true", default=True, help="Filtrar eventos exclusivamente a sesiones Londres/NY (default: True)")
+    parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (default: None)")
+    parser.add_argument("--holdout-pct", type=float, default=0.167, help="Porcentaje reservado para test ciego OOS (default: 0.167 ~ 1 año de 6)")
     parser.add_argument("--export-prefix", type=str, default="gold_ai", help="Prefijo para los nombres de archivo de modelo (default: gold_ai)")
     parser.add_argument("--config-path", type=str, default="config_gold_ai_scalper.json", help="Ruta de exportación del JSON de configuración")
     parser.add_argument("--symbol", type=str, default="GOLD", help="Símbolo del activo (default: GOLD)")

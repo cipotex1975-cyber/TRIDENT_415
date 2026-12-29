@@ -81,6 +81,7 @@ BYBIT_TESTNET = os.getenv("BYBIT_TESTNET", "True").strip().lower() in ("true", "
 BYBIT_LEVERAGE = int(os.getenv("BYBIT_LEVERAGE", "10"))
 BYBIT_RISK_PCT = float(os.getenv("BYBIT_RISK_PCT", "0.03"))  # 3% por defecto para Bitcoin Sniper
 BYBIT_SYMBOL = os.getenv("BYBIT_SYMBOL", "BTCUSDT").strip().upper()
+BYBIT_HTTP_PROXY = (os.getenv("BYBIT_HTTP_PROXY") or os.getenv("HTTP_PROXY") or "").strip()
 
 # Configuración Telegram
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or "").strip()
@@ -254,11 +255,16 @@ class BybitBtcAiScalper:
             return
 
         try:
-            self.session = HTTP(
-                testnet=self.paper_mode,
-                api_key=BYBIT_API_KEY,
-                api_secret=BYBIT_API_SECRET,
-            )
+            http_kwargs = {
+                "testnet": self.paper_mode,
+                "api_key": BYBIT_API_KEY,
+                "api_secret": BYBIT_API_SECRET,
+            }
+            if BYBIT_HTTP_PROXY:
+                http_kwargs["proxy"] = BYBIT_HTTP_PROXY
+                print(f"[Bybit] 🌐 Usando Proxy HTTP: {BYBIT_HTTP_PROXY}")
+
+            self.session = HTTP(**http_kwargs)
             mode_str = "TESTNET / DEMO" if self.paper_mode else "PRODUCCIÓN REAL"
             print(f"[Bybit] ✓ Conectado a Bybit API v5 en modo: {mode_str}")
 

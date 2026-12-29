@@ -25,7 +25,10 @@ yfinance>=0.2.40
 # Motor de Descargas de Dukascopy (Datos históricos 1M, 5M, 15M, 1H, 4H)
 dukascopy-python>=0.1.0
 
-# --- Ejecución Algorítmica en MetaTrader 5 ---
+# --- Ejecución Algorítmica en MetaTrader 5 & Bybit ---
 # Solo se instala en Windows (requiere terminal MT5 de escritorio).
 # En Linux (Render/Codespaces) se omite automáticamente gracias a sys_platform.
 MetaTrader5>=5.0.45; sys_platform == 'win32'
+
+# Bybit v5 API SDK (Trading Institucional de Cripto / Futuros Perpetuos)
+pybit>=5.8.0

@@ -1,0 +1,61 @@
+{
+  "project": "BTC-AI-SCALPER",
+  "symbol": "BTCUSDT",
+  "market": "crypto",
+  "timeframe": "5min",
+  "models": {
+    "buy_model_path": "models/btc_ai_buy_model.joblib",
+    "sell_model_path": "models/btc_ai_sell_model.joblib",
+    "tau_buy_threshold": 0.393,
+    "tau_sell_threshold": 0.403,
+    "features": [
+      "feat_atr_norm",
+      "feat_volatility_ratio",
+      "feat_body_ratio",
+      "feat_upper_wick_ratio",
+      "feat_lower_wick_ratio",
+      "feat_ret_1bar",
+      "feat_ret_2bars",
+      "feat_ret_3bars",
+      "feat_ret_5bars",
+      "feat_ret_8bars",
+      "feat_ret_13bars",
+      "feat_dist_ema9",
+      "feat_dist_ema21",
+      "feat_dist_ema50",
+      "feat_dist_ema200",
+      "feat_dist_ema1h",
+      "feat_dist_ema4h",
+      "feat_rsi",
+      "feat_rsi_slope_3bars",
+      "feat_rvol",
+      "feat_orderflow_imbalance",
+      "feat_sin_time",
+      "feat_cos_time",
+      "feat_is_active_session"
+    ]
+  },
+  "event_filters": {
+    "min_hour_utc": 0,
+    "max_hour_utc": 24,
+    "min_rvol": 1.05,
+    "min_volatility_ratio": 0.85,
+    "min_body_ratio": 0.35
+  },
+  "risk_parameters": {
+    "tp_atr_mult": 1.5,
+    "sl_atr_mult": 1.0,
+    "max_holding_bars_m1": 20,
+    "risk_pct": 0.03,
+    "max_spread_points": 50
+  },
+  "oos_performance": {
+    "buy_pf": 1.01,
+    "buy_wr": 40.2,
+    "buy_net_r": 4.50,
+    "sell_pf": 1.33,
+    "sell_wr": 47.1,
+    "sell_net_r": 5.99
+  },
+  "trained_at": "2026-12-28 23:55:00 UTC"
+}

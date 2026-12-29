@@ -578,21 +578,25 @@ def export_trained_pipeline(
     hold_bars: int = 16,
     output_dir: str = "models",
     config_path: str = "config_gold_ai_scalper.json",
+    export_prefix: str = "gold_ai",
+    symbol: str = "GOLD",
 ):
-    """Guarda los modelos entrenados y exporta la configuración JSON para el bot MT5."""
+    """Guarda los modelos entrenados y exporta la configuración JSON para el bot."""
     os.makedirs(output_dir, exist_ok=True)
 
-    buy_model_file = os.path.join(output_dir, "gold_ai_buy_model.joblib")
-    sell_model_file = os.path.join(output_dir, "gold_ai_sell_model.joblib")
+    buy_model_file = os.path.join(output_dir, f"{export_prefix}_buy_model.joblib")
+    sell_model_file = os.path.join(output_dir, f"{export_prefix}_sell_model.joblib")
 
     joblib.dump(results_buy["model"], buy_model_file)
     joblib.dump(results_sell["model"], sell_model_file)
     print(f"[Export] ✓ Modelos guardados en:\n  • {buy_model_file}\n  • {sell_model_file}")
 
+    market_name = "crypto" if "BTC" in symbol or "ETH" in symbol else "metals"
+
     config_data = {
-        "project": "GOLD-AI-SCALPER",
-        "symbol": "GOLD",
-        "market": "metals",
+        "project": f"{export_prefix.upper()}-SCALPER",
+        "symbol": symbol,
+        "market": market_name,
         "timeframe": timeframe,
         "models": {
             "buy_model_path": buy_model_file,
@@ -602,8 +606,8 @@ def export_trained_pipeline(
             "features": results_buy["feature_cols"],
         },
         "event_filters": {
-            "min_hour_utc": 7,
-            "max_hour_utc": 19,
+            "min_hour_utc": 0 if market_name == "crypto" else 7,
+            "max_hour_utc": 24 if market_name == "crypto" else 19,
             "min_rvol": 1.05,
             "min_volatility_ratio": 0.85,
             "min_body_ratio": 0.35,
@@ -612,7 +616,7 @@ def export_trained_pipeline(
             "tp_atr_mult": tp_mult,
             "sl_atr_mult": sl_mult,
             "max_holding_bars_m1": hold_bars,
-            "risk_pct": 0.01,
+            "risk_pct": 0.03 if market_name == "crypto" else 0.01,
             "max_spread_points": 35,
         },
         "oos_performance": {
@@ -644,8 +648,9 @@ def main():
     parser.add_argument("--tp-mult", type=float, default=1.8, help="Multiplicador ATR de Take Profit (default: 1.8)")
     parser.add_argument("--sl-mult", type=float, default=1.0, help="Multiplicador ATR de Stop Loss (default: 1.0)")
     parser.add_argument("--session-only", action="store_true", default=True, help="Filtrar eventos exclusivamente a sesiones Londres/NY (default: True)")
-    parser.add_argument("--holdout-bars", type=int, default=None, help="Velas reservadas para test ciego OOS (default: None)")
-    parser.add_argument("--holdout-pct", type=float, default=0.167, help="Porcentaje reservado para test ciego OOS (default: 0.167 ~ 1 año de 6)")
+    parser.add_argument("--export-prefix", type=str, default="gold_ai", help="Prefijo para los nombres de archivo de modelo (default: gold_ai)")
+    parser.add_argument("--config-path", type=str, default="config_gold_ai_scalper.json", help="Ruta de exportación del JSON de configuración")
+    parser.add_argument("--symbol", type=str, default="GOLD", help="Símbolo del activo (default: GOLD)")
     args = parser.parse_args()
 
     check_dependencies()
@@ -684,7 +689,17 @@ def main():
     )
 
     # 5. Exportar artefactos de producción
-    export_trained_pipeline(res_buy, res_sell, timeframe=args.timeframe, tp_mult=args.tp_mult, sl_mult=args.sl_mult, hold_bars=args.hold_bars)
+    export_trained_pipeline(
+        res_buy,
+        res_sell,
+        timeframe=args.timeframe,
+        tp_mult=args.tp_mult,
+        sl_mult=args.sl_mult,
+        hold_bars=args.hold_bars,
+        export_prefix=args.export_prefix,
+        config_path=args.config_path,
+        symbol=args.symbol,
+    )
 
     print("\n" + "=" * 80)
     print("🎉 PIPELINE DE INTELIGENCIA ARTIFICIAL COMPLETADO EXITOSAMENTE")
